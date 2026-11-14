@@ -1604,3 +1604,11 @@ main#messages {
   /* Nothing needs a `transform: none` override any more: hover and focus states
    * change colour and border only. The lifts went with the glows. */
 }
+
+#needs-person { margin: 12px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; max-height: 45vh; overflow: auto; }
+#needs-person summary { cursor: pointer; font-weight: 600; }
+.ticket-list article { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.ticket-list p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
+.ticket-list button { margin: 4px; padding: 6px 10px; }
+.ticket-list textarea { width: 100%; min-height: 70px; }
+.run-progress { margin: 12px 0; font-size: .85rem; opacity: .8; }

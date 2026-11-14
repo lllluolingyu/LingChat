@@ -1,3 +1,4 @@
+import { installSuperagentPanel, renderRunProgress } from "./superagent.js";
 // LingChat browser client — composition root.
 //
 // Wires the modules together and owns what's left: the protocol dispatch
@@ -211,6 +212,12 @@ function handle(msg) {
       finalizeAgentMessage();
       hideTyping();
       addToolCard(msg.id, msg.name, msg.arguments);
+      break;
+    case "tool_progress":
+      renderRunProgress(msg);
+      break;
+    case "delegated_usage":
+      addNote("usage", `Workers: ${msg.records.reduce((n, r) => n + r.usage.input_tokens + r.usage.output_tokens, 0)} tokens`);
       break;
     case "tool_result":
       resolveToolCard(msg.id, msg.name, msg.ok, msg.content, msg.attachments || []);
@@ -496,3 +503,5 @@ syncThemeLabel();
 connect();
 refreshSessions();
 focusInput();
+
+installSuperagentPanel(api);

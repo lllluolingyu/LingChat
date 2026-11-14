@@ -304,6 +304,10 @@ function renderReplayEvent(event) {
   if (event.type === "turn_stats") {
     // Anchored to the user message that started the turn it measures.
     for (const usage of event.usage || []) recordUsage(usage);
+    if (event.delegated?.records?.length) {
+      const tokens = event.delegated.records.reduce((n, r) => n + r.usage.input_tokens + r.usage.output_tokens, 0);
+      addNote("usage", `Workers: ${tokens} tokens`);
+    }
     if (event.timing) recordTiming(event.timing);
     return;
   }

@@ -156,7 +156,9 @@ async def check(browser, gui):
         from urllib.parse import urlsplit
 
         path = urlsplit(route.request.url).path
-        if path == "/api/sessions":
+        if path == "/api/superagent":
+            await route.fulfill(json={"enabled": False, "tickets": []})
+        elif path == "/api/sessions":
             await route.fulfill(
                 json={
                     "enabled": True,

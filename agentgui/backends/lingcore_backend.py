@@ -17,6 +17,7 @@ from lingcore.config import AgentProfile
 from lingcore.errors import INCOMPLETE_FINISH_REASONS, incomplete_response_message
 from lingcore.events import (
     Compacted,
+    DelegatedUsageReported,
     Error,
     Final,
     PluginNotice,
@@ -25,6 +26,7 @@ from lingcore.events import (
     TextDelta,
     TodoUpdated,
     ToolCallStarted,
+    ToolProgress,
     ToolResultEvent,
     TurnCancelled,
     TurnStatsReported,
@@ -76,6 +78,19 @@ def event_frame(event: Any) -> Frame:
     match event:
         case TextDelta(text):
             return frame("text", delta=text)
+        case ToolProgress(call_id, payload):
+            from lingcore.delegation.presentation import progress_text
+
+            return frame(
+                "notice", level="info", text=progress_text(payload), progress_id=call_id
+            )
+        case DelegatedUsageReported(records):
+            return frame(
+                "notice",
+                level="info",
+                text=f"Workers: {sum(r.usage.input_tokens + r.usage.output_tokens for r in records)} tokens",
+                delegated=True,
+            )
         case ToolCallStarted(call):
             return frame(
                 "tool_call",
@@ -247,6 +262,9 @@ class LingCoreBackend(BackendBase):
             session_id=self.session.native_id,
         )
         agent.background.enabled = True
+        agent.tool_ctx.supports_async_confirm = True
+        if agent.tool_ctx.delegation is not None:
+            agent.tool_ctx.delegation.broker.async_confirm = True
         return agent
 
     @property
@@ -434,6 +452,12 @@ class LingCoreBackend(BackendBase):
                             event_frame(UsageReported(usage)).to_wire()
                             for usage in stats.usage
                         )
+                        if stats.delegated:
+                            frames.append(
+                                event_frame(
+                                    DelegatedUsageReported(stats.delegated)
+                                ).to_wire()
+                            )
                         frames.append(event_frame(TurnStatsReported(stats)).to_wire())
                     continue
                 frames.append(

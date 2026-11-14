@@ -62,6 +62,7 @@ from lingcore.errors import (
 from lingcore.events import (
     AgentEvent,
     Compacted,
+    DelegatedUsageReported,
     Error,
     Final,
     PluginNotice,
@@ -70,6 +71,7 @@ from lingcore.events import (
     TextDelta,
     TodoUpdated,
     ToolCallStarted,
+    ToolProgress,
     ToolResultEvent,
     TurnCancelled,
     TurnStatsReported,
@@ -191,6 +193,12 @@ def _event_to_msg(event: AgentEvent) -> dict[str, Any]:
     match event:
         case TextDelta(text):
             return {"type": "text", "text": text}
+        case ToolProgress(call_id, payload):
+            return {"type": "tool_progress", "id": call_id, "payload": payload}
+        case DelegatedUsageReported(records):
+            from dataclasses import asdict
+
+            return {"type": "delegated_usage", "records": [asdict(r) for r in records]}
         case ToolCallStarted(call):
             # call.id / call_id let the browser pair a result with its exact
             # card — pairing by name misroutes parallel calls to the same tool.
@@ -360,6 +368,7 @@ def _stored_event_to_display(event: SessionEvent) -> dict[str, Any] | None:
             **base,
             "type": "turn_stats",
             "usage": [_usage_msg(usage) for usage in stats.usage],
+            "delegated": _event_to_msg(DelegatedUsageReported(stats.delegated)),
             "timing": _timing_msg(stats),
         }
     return None
@@ -479,6 +488,9 @@ class WebSession:
             session_id=self._session_id,
         )
         agent.background.enabled = True
+        agent.tool_ctx.supports_async_confirm = True
+        if agent.tool_ctx.delegation is not None:
+            agent.tool_ctx.delegation.broker.async_confirm = True
         return agent
 
     async def _background_turn(self, incoming: BackgroundInput) -> None:
@@ -1014,6 +1026,10 @@ def create_app(
     ) -> None:
         if not _token_ok(x_lingchat_token or token_q):
             raise HTTPException(status_code=401, detail="invalid or missing token")
+
+    from lingchat.superagent import install_panel
+
+    install_panel(app, profile, _require_token, authenticated=require_auth)
 
     @app.websocket("/ws")
     async def ws_endpoint(
