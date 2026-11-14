@@ -5,6 +5,21 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-15
+
+### Added
+
+- Live workflow progress and separate delegated-worker usage in LingChat and
+  AgentGUI, including usage replay from persisted turn statistics.
+- An authenticated needs-person panel for superagent questions and per-ticket
+  tool approvals, with the operator identity bound by profile configuration.
+- Background worker confirmations through the existing browser approval flow.
+
+### Changed
+
+- Requires LingCore 0.7.x (`lingcore>=0.7.0,<0.8.0`) for workflow and superagent
+  events, run journals, and approval APIs.
+
 ## [0.6.1] - 2026-11-10
 
 ### Changed
@@ -340,7 +355,8 @@ Notable user-facing LingChat changes are documented here. The project follows
 - Initial browser frontend with authenticated WebSocket streaming, tool
   confirmation, multimodal attachments, and profile-scoped session history.
 
-[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/lllluolingyu/LingChat/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/lllluolingyu/LingChat/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/lllluolingyu/LingChat/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/lllluolingyu/LingChat/compare/v0.5.0...v0.5.1
