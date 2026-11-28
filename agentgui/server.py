@@ -39,6 +39,7 @@ from lingchat._web import install_browser_assets
 from lingchat.live import LiveChannel, pump_background
 
 from .attachments import content_disposition, display_turns, validate_attachments
+from .backends.agy_backend import AgyBackend
 from .backends.base import AgentBackend, NativeEventBackend, UserTurn
 from .backends.codex_backend import CodexBackend
 from .backends.lingcore_backend import LingCoreBackend, ProfileCache
@@ -93,6 +94,8 @@ def make_backend(
         return ClaudeBackend(store)
     if rec.backend == "codex":
         return CodexBackend(store)
+    if rec.backend == "agy":
+        return AgyBackend(store)
     raise ValueError(f"unsupported backend {rec.backend}")
 
 

@@ -12,7 +12,7 @@ from .backends._jsonrpc import JsonRpc
 from .backends._procs import has_bwrap, probe, resolve_executable
 from .catalog import Catalog, ModelEntry
 
-CODEX_SCHEMA_VERSION = "0.156.1"
+CODEX_SCHEMA_VERSION = "0.172.0"
 
 
 async def live_models() -> tuple[list[ModelEntry], str | None]:
@@ -67,11 +67,14 @@ async def doctor(catalog: Catalog) -> dict[str, Any]:
         probe("claude", ["--version"], Path.cwd()),
         probe("codex", ["--version"], Path.cwd()),
         probe("codex", ["login", "status"], Path.cwd()),
+        probe("agy", ["--version"], Path.cwd()),
     )
     checks = [
         {"name": name, "ok": result[0], "detail": result[1]}
         for name, result in zip(
-            ["Claude Code", "Codex", "Codex login"], values, strict=True
+            ["Claude Code", "Codex", "Codex login", "Antigravity CLI"],
+            values,
+            strict=True,
         )
     ]
     installed = values[1][1].split()[-1] if values[1][0] else "unknown"

@@ -15,7 +15,7 @@ _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="agentgui",
-        description="One local browser UI for Claude Code, Codex and LingCore",
+        description="One local browser UI for Claude Code, Codex, Antigravity and LingCore",
     )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)

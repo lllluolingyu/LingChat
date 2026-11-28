@@ -433,12 +433,12 @@ export async function forkCurrentSession(throughSeq, regenerateText = undefined)
 // without refetching. Reset on every fill.
 let modelsById = new Map();
 
-// The mark beside the picker: a GPT model is marked as one the moment it is
-// chosen, before the chat it opens exists.
-function syncModelMark() {
-  const host = $("new-model-mark");
-  if (!host) return;
-  host.innerHTML = markFor(modelsById.get($("new-model").value) || null);
+function syncModelSelection() {
+  const model = modelsById.get($("new-model").value);
+  $("new-model-mark").innerHTML = markFor(model);
+  const ask = $("new-autonomy").querySelector('[value="ask"]');
+  ask.dataset.i18n = model?.backend === "agy" ? "newchat.agy_default" : "newchat.autonomy_ask";
+  ask.textContent = t(ask.dataset.i18n);
 }
 
 function fillModels(data) {
@@ -456,7 +456,7 @@ function fillModels(data) {
     select.append(group);
   }
   if (selected && data.models.some((m) => m.id === selected)) select.value = selected;
-  syncModelMark();
+  syncModelSelection();
   if (!$("new-workspace").value) $("new-workspace").value = data.recent_workspaces?.[0] || data.workspace || "";
   $("recent-workspaces").replaceChildren(...(data.recent_workspaces || []).map((path) => {
     const option = document.createElement("option"); option.value = path; return option;
@@ -478,7 +478,7 @@ export async function newChat() {
   } catch (error) { $("new-chat-error").textContent = error.message; }
 }
 
-$("new-model").addEventListener("change", syncModelMark);
+$("new-model").addEventListener("change", syncModelSelection);
 $("new-chat-cancel").addEventListener("click", () => $("new-chat-dialog").close());
 $("new-chat-form").addEventListener("submit", async (event) => {
   event.preventDefault();

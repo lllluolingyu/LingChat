@@ -8,9 +8,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-BACKENDS = frozenset({"claude", "codex", "lingcore"})
+BACKENDS = frozenset({"claude", "codex", "lingcore", "agy"})
 
-DEFAULT_CATALOG = """[[model]]
+_ORIGINAL_CATALOG = """[[model]]
 id = "claude-opus"
 backend = "claude"
 native = "opus"
@@ -34,6 +34,16 @@ backend = "lingcore"
 profile = "~/LingCore/profiles/coding"
 label = "LingCore · cost-effective"
 """
+
+DEFAULT_CATALOG = (
+    _ORIGINAL_CATALOG
+    + """
+[[model]]
+id = "agy"
+backend = "agy"
+label = "Antigravity default"
+"""
+)
 
 
 @dataclass(frozen=True)
@@ -77,7 +87,11 @@ class Catalog:
                 target.write_text(DEFAULT_CATALOG, encoding="utf-8")
             except OSError:
                 return cls.load_default()
-        return cls.parse(target.read_text(encoding="utf-8"), target.parent)
+        content = target.read_text(encoding="utf-8")
+        # Earlier installations wrote the original defaults on first launch.
+        if path is None and content == _ORIGINAL_CATALOG:
+            content = DEFAULT_CATALOG
+        return cls.parse(content, target.parent)
 
     @classmethod
     def load_default(cls) -> Catalog:
@@ -93,7 +107,7 @@ class Catalog:
             ident, backend = raw.get("id"), raw.get("backend")
             if not isinstance(ident, str) or not ident or backend not in BACKENDS:
                 raise ValueError(
-                    "each model requires an id and claude/codex/lingcore backend"
+                    "each model requires an id and claude/codex/lingcore/agy backend"
                 )
             options = raw.get("options", {})
             if not isinstance(options, dict):

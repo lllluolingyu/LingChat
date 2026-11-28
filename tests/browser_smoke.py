@@ -182,7 +182,10 @@ async def check(browser, gui):
         elif path == "/api/models":
             await route.fulfill(
                 json={
-                    "models": [{"id": "test", "label": "Test", "backend": "claude"}],
+                    "models": [
+                        {"id": "test", "label": "Test", "backend": "claude"},
+                        {"id": "agy", "label": "Antigravity default", "backend": "agy"},
+                    ],
                     "workspace": "/tmp",
                 }
             )
@@ -509,8 +512,13 @@ async def check(browser, gui):
 
     if gui:
         await page.locator("#new-chat").click()
-        await wait(page, "document.querySelector('#new-model').options.length === 1")
-        assert await page.locator("#new-model optgroup").count() == 1
+        await wait(page, "document.querySelector('#new-model').options.length === 2")
+        assert await page.locator("#new-model optgroup").count() == 2
+        ask = page.locator('#new-autonomy option[value="ask"]')
+        await page.locator("#new-model").select_option("agy")
+        assert "Antigravity" in await ask.inner_text()
+        await page.locator("#new-model").select_option("test")
+        assert "Antigravity" not in await ask.inner_text()
         await page.locator("#new-chat-cancel").click()
     assert errors == [], errors
     assert await page.evaluate("__csp") == []

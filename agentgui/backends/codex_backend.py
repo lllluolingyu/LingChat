@@ -1,4 +1,4 @@
-"""Codex app-server adapter, matched to the checked-in 0.156.1 schema."""
+"""Codex app-server adapter, matched to the checked-in protocol schema."""
 
 from __future__ import annotations
 

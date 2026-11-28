@@ -13,11 +13,20 @@ RequestHandler = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 class JsonRpc:
-    def __init__(self, handler: RequestHandler) -> None:
+    def __init__(
+        self,
+        handler: RequestHandler,
+        *,
+        jsonrpc2: bool = False,
+        on_notification: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
         self.handler = handler
+        self.jsonrpc2 = jsonrpc2
+        self.peer = "ACP server" if jsonrpc2 else "codex app-server"
         self.proc: asyncio.subprocess.Process | None = None
         self.pending: dict[int, asyncio.Future[Any]] = {}
         self.notifications: asyncio.Queue[dict[str, Any] | Exception] = asyncio.Queue()
+        self.on_notification = on_notification or self.notifications.put_nowait
         self.tasks: set[asyncio.Task[Any]] = set()
         self.counter = 0
         self.lock = asyncio.Lock()
@@ -43,13 +52,15 @@ class JsonRpc:
 
     async def send(self, msg: dict[str, Any]) -> None:
         if not self.proc or not self.proc.stdin or self.closed:
-            raise RuntimeError("app-server is not running")
+            raise RuntimeError(f"{self.peer} is not running")
+        if self.jsonrpc2:
+            msg = {"jsonrpc": "2.0", **msg}
         async with self.lock:
             self.proc.stdin.write((json.dumps(msg) + "\n").encode())
             await self.proc.stdin.drain()
 
     async def request(
-        self, method: str, params: dict[str, Any], timeout: float = 30
+        self, method: str, params: dict[str, Any], timeout: float | None = 30
     ) -> Any:
         self.counter += 1
         ident = self.counter
@@ -80,12 +91,12 @@ class JsonRpc:
             while line := await self.proc.stdout.readline():
                 msg = json.loads(line)
                 if not isinstance(msg, dict):
-                    raise ValueError("app-server sent a non-object frame")
+                    raise ValueError(f"{self.peer} sent a non-object frame")
                 if "method" in msg:
                     if "id" in msg:
                         self._task(self._answer(msg))
                     else:
-                        await self.notifications.put(msg)
+                        self.on_notification(msg)
                 elif "id" in msg:
                     fut = self.pending.get(msg["id"])
                     if fut and not fut.done():
@@ -93,10 +104,11 @@ class JsonRpc:
                             fut.set_exception(RuntimeError(str(msg["error"])))
                         else:
                             fut.set_result(msg.get("result", {}))
-            raise RuntimeError("codex app-server exited")
+            raise RuntimeError(f"{self.peer} exited")
         except asyncio.CancelledError:
             return
         except Exception as exc:
+            self.closed = True
             for fut in self.pending.values():
                 if not fut.done():
                     fut.set_exception(exc)
@@ -106,7 +118,7 @@ class JsonRpc:
         assert self.proc and self.proc.stderr
         try:
             while line := await self.proc.stderr.readline():
-                await self.notifications.put(
+                self.on_notification(
                     {
                         "method": "stderr",
                         "params": {"text": line.decode(errors="replace").strip()},
@@ -119,7 +131,7 @@ class JsonRpc:
         self.closed = True
         for fut in self.pending.values():
             if not fut.done():
-                fut.set_exception(RuntimeError("app-server connection closed"))
+                fut.set_exception(RuntimeError(f"{self.peer} connection closed"))
         tasks = list(self.tasks)
         for task in tasks:
             task.cancel()

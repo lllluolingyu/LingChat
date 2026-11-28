@@ -1,10 +1,4 @@
-"""Every autonomy level must be mapped by every backend.
-
-The mappings are three independent lookups in three adapters, so a level added
-to ``AUTONOMY_LEVELS`` without a home in all of them fails here rather than at
-the user's first turn -- where Claude raises ``KeyError`` and the other two
-silently fall through to their permissive branch instead.
-"""
+"""Check the native CLI settings for every published autonomy level."""
 
 from __future__ import annotations
 
@@ -12,16 +6,19 @@ from pathlib import Path
 
 import pytest
 
+from agentgui.backends.agy_backend import _MODES as AGY_MODES
 from agentgui.backends.claude_backend import _PERMISSION_MODES
 from agentgui.backends.codex_backend import CodexBackend
 from agentgui.catalog import ModelEntry
 from agentgui.store import AUTONOMY_LEVELS, Store
 
-# The ceiling each level buys, per backend. Read as: what happens *without* the
-# user being asked.
 EXPECTED = {
-    "ask": {"claude": "default", "sandbox": "read-only"},
-    "edit": {"claude": "acceptEdits", "sandbox": "workspace-write"},
+    "ask": {"claude": "default", "sandbox": "read-only", "agy": "default"},
+    "edit": {
+        "claude": "acceptEdits",
+        "sandbox": "workspace-write",
+        "agy": "accept-edits",
+    },
 }
 
 
@@ -33,6 +30,7 @@ def test_the_table_covers_exactly_the_published_levels():
 def test_every_backend_maps_every_level(autonomy: str, tmp_path: Path):
     expected = EXPECTED[autonomy]
     assert _PERMISSION_MODES[autonomy] == expected["claude"]
+    assert AGY_MODES[autonomy] == expected["agy"]
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()

@@ -112,6 +112,10 @@ const STRINGS = {
     zh: "写入前询问（默认）",
   },
   "newchat.autonomy_edit": { en: "Edit the workspace", zh: "可直接修改工作区" },
+  "newchat.agy_default": {
+    en: "Antigravity rules (may allow workspace edits without asking)",
+    zh: "使用 Antigravity 权限规则（可能允许直接修改工作区）",
+  },
   "newchat.create": { en: "Create chat", zh: "创建对话" },
   "newchat.failed": {
     en: "Check the model and workspace directory.",
@@ -119,6 +123,7 @@ const STRINGS = {
   },
   "backend.claude": { en: "Claude Code", zh: "Claude Code" },
   "backend.codex": { en: "Codex", zh: "Codex" },
+  "backend.agy": { en: "Antigravity CLI", zh: "Antigravity CLI" },
   "backend.lingcore": {
     en: "LingCore · cost-effective",
     zh: "LingCore · 经济型",

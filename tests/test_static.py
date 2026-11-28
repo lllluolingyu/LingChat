@@ -215,5 +215,5 @@ def test_gpt_models_get_their_own_mark():
     assert "AVATAR_SVG" not in thread, "the fixed avatar constant should be gone"
     # ...the sidebar badge and the picker resolve it per entry.
     assert "markFor(s.backend" in sessions
-    assert "syncModelMark" in sessions
+    assert "markFor(model)" in sessions
     assert 'id="new-model-mark"' in index

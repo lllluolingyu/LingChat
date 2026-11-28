@@ -186,7 +186,7 @@ function handle(msg) {
       $("fork-chat").hidden = !currentCapabilities.fork;
       fileInputEl.accept = currentCapabilities.files ? "" : "image/png,image/jpeg,image/gif,image/webp";
       attachEl.hidden = !currentCapabilities.images && !currentCapabilities.files;
-      agentChip.textContent = `${msg.model} · ${msg.autonomy}`;
+      agentChip.textContent = `${msg.model} · ${msg.backend === "agy" && msg.autonomy === "ask" ? "default" : msg.autonomy}`;
       agentChip.title = t("thread.workspace", { path: msg.workspace });
       agentChip.hidden = false;
       inputEl.placeholder = t("composer.placeholder_named", { name: agentName });

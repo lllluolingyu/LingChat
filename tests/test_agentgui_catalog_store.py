@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from agentgui.catalog import Catalog, ModelEntry
+from agentgui.catalog import _ORIGINAL_CATALOG, Catalog, ModelEntry, config_path
 from agentgui.store import Store
 
 
@@ -11,8 +11,23 @@ def test_default_catalog_has_explicit_backends(tmp_path: Path):
     assert {e.backend for e in catalog.entries.values()} == {
         "claude",
         "codex",
+        "agy",
         "lingcore",
     }
+
+
+def test_existing_default_catalog_gets_agy_but_custom_catalogs_stay_explicit(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    path = config_path()
+    path.parent.mkdir()
+    path.write_text(_ORIGINAL_CATALOG)
+    assert Catalog.load().entries["agy"].backend == "agy"
+    assert path.read_text() == _ORIGINAL_CATALOG
+    assert "agy" not in Catalog.load(path).entries
+    path.write_text('[[model]]\nid="custom"\nbackend="codex"')
+    assert list(Catalog.load().entries) == ["custom"]
 
 
 def test_store_persists_turns_and_forks(tmp_path: Path):
