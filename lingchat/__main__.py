@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import argparse
 import sys
+from contextlib import ExitStack
 
 import uvicorn
-from lingcore.errors import LingCoreError
+from fastapi import FastAPI
+from lingcore.config import AgentProfile
+from lingcore.errors import ConfigError, LingCoreError
 
 from lingchat.server import create_app, shell_runner_label
 
@@ -89,16 +92,32 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     try:
-        app = create_app(
-            args.profile,
-            workspace=args.workspace,
-            host_home=args.home,
-            lark_config=args.lark_config,
-            telegram_config=args.telegram_config,
-        )
+        with ExitStack() as stack:
+            source: str | AgentProfile = args.profile
+            service = None
+            if args.home:
+                source = AgentProfile.load(args.profile)
+                if getattr(source, "home", None) is None:
+                    raise ConfigError("--home requires a home-enabled profile")
+                from lingcore.home.service import reserve_home
+
+                service = stack.enter_context(
+                    reserve_home(
+                        source, lark=args.lark_config, telegram=args.telegram_config
+                    )
+                )
+            app = create_app(source, workspace=args.workspace, home_service=service)
+            _announce(app, args)
+            uvicorn.run(
+                app, host=args.host, port=args.port, ws_max_size=64 * 1024 * 1024
+            )
     except LingCoreError as exc:
         print(f"error: failed to start LingChat: {exc}", file=sys.stderr)
         return 2
+    return 0
+
+
+def _announce(app: FastAPI, args: argparse.Namespace) -> None:
     token = app.state.auth_token
     profile = app.state.profile
     if "run_shell" not in profile.tools:
@@ -127,8 +146,6 @@ def main(argv: list[str] | None = None) -> int:
         url = f"{url}?token={token}"
     print(f"LingChat: open {url}")
     print("  (the token authenticates the browser — keep this URL private)")
-    uvicorn.run(app, host=args.host, port=args.port, ws_max_size=64 * 1024 * 1024)
-    return 0
 
 
 if __name__ == "__main__":

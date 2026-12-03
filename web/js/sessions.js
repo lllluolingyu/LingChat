@@ -38,6 +38,7 @@ let pendingForkEdit = null; // {session, seq, text}; consumed after fork reconne
 // older in-flight history fetch, so a slow response for session A can never
 // paint into session B's just-cleared thread.
 let threadGen = 0;
+let listedSessions = null;
 
 export function getSessionId() {
   return sessionId;
@@ -53,7 +54,7 @@ export function takePendingForkEdit(id) {
 // Adopt the server-confirmed session id (from "hello") and mirror it into the
 // URL hash so a reload resumes the same conversation.
 export function adoptSession(id) {
-  if ((id || null) !== sessionId) threadGen++;
+  threadGen++;
   sessionId = id || null;
   if (sessionId) history.replaceState(null, "", `#${sessionId}`);
   else history.replaceState(null, "", location.pathname);
@@ -84,10 +85,12 @@ export async function refreshSessions() {
     return null;
   }
   if (!data.enabled) {
+    listedSessions = null;
     renderSessionsDisabled(data.notice);
     return data;
   }
-  renderSessionList(data.sessions);
+  listedSessions = data.sessions;
+  renderSessionList(listedSessions);
   const current = data.sessions.find((s) => s.id === sessionId);
   if (current) setChatTitle(current.title);
   return data;
@@ -99,17 +102,18 @@ export async function refreshSessions() {
 export async function loadThread() {
   const gen = ++threadGen;
   const data = await refreshSessions();
-  if (gen !== threadGen) return; // a newer load superseded this one
+  if (gen !== threadGen) return false; // a newer load superseded this one
   if (!data) {
     // Listing failed (transient?) — fall back to probing directly.
     if (sessionId) await fetchHistory(sessionId, gen);
     else showEmptyState();
-    return;
+    return gen === threadGen;
   }
   const known =
     data.enabled && sessionId && data.sessions.some((s) => s.id === sessionId);
   if (known) await fetchHistory(sessionId, gen);
   else showEmptyState();
+  return gen === threadGen;
 }
 
 function renderSessionsDisabled(notice) {
@@ -375,12 +379,26 @@ function renderHistory(messages, events = []) {
 // --- switching ---------------------------------------------------------------
 
 function switchSession(id, forkEdit = null) {
-  if (id === sessionId) return;
-  threadGen++;
+  if (id && id === sessionId) return;
   pendingForkEdit = forkEdit;
-  sessionId = id;
-  history.replaceState(null, "", `#${id}`);
+  adoptSession(id);
+  clearThread();
+  setChatTitle(listedSessions?.find((s) => s.id === id)?.title);
+  if (listedSessions) renderSessionList(listedSessions);
   reconnectNow();
+}
+
+export async function showBusySession(id, external) {
+  if (!id || id !== sessionId) return;
+  const gen = ++threadGen;
+  clearThread();
+  await fetchHistory(id, gen);
+  if (gen !== threadGen) return;
+  addNote(
+    "error",
+    external ? "Another end is using this session." : "This session is open in another tab.",
+    external ? { label: "Fork chat", run: () => forkCurrentSession(null) } : undefined,
+  );
 }
 
 export async function forkCurrentSession(throughSeq, regenerateText = undefined) {
@@ -435,11 +453,7 @@ export async function forkCurrentSession(throughSeq, regenerateText = undefined)
 
 export function newChat() {
   closeSidebar();
-  pendingForkEdit = null;
-  threadGen++;
-  sessionId = null;
-  history.replaceState(null, "", location.pathname);
-  reconnectNow();
+  switchSession(null);
 }
 
 async function deleteSession(id) {

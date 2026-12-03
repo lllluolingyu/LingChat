@@ -38,6 +38,7 @@ import {
   refreshSessions,
   renderSnapshot,
   setChatTitle,
+  showBusySession,
   takePendingForkEdit,
 } from "./sessions.js";
 import {
@@ -110,6 +111,7 @@ let currentCapabilities = {};
 // The last "hello", kept so a language change can relabel the chrome it set
 // without waiting for a reconnect.
 let identity = null;
+let busySession = null;
 
 let limits = {
   max_attachments: 8,
@@ -143,8 +145,8 @@ function reloadTranscript(note = null) {
   transcriptSyncing = true;
   setTurnActive(false);
   return loadThread()
-    .then(() => {
-      if (generation === transcriptSyncGeneration && note) {
+    .then((current) => {
+      if (current && generation === transcriptSyncGeneration && note) {
         addNote(note.kind, note.text);
       }
     })
@@ -182,6 +184,7 @@ function handle(msg) {
       updateLimits(msg.limits);
       commands.setCommands(msg.commands);
       identity = msg;
+      busySession = null;
       const agentName = msg.agent || msg.backend || t("thread.the_agent");
       setAgentIdentity(agentName, msg.model || "", msg.backend || "");
       currentCapabilities = msg.capabilities || {};
@@ -226,9 +229,22 @@ function handle(msg) {
       addNote("error", t("note.turn_busy"));
       break;
     case "session_busy":
+      if (msg.session !== getSessionId()) break;
       suspendReconnect();
-      addNote("error", t(msg.external ? "note.session_external" : "note.session_busy"),
-        msg.external ? {label: t("app.fork_chat"), run: () => forkCurrentSession(null)} : undefined);
+      transcriptSyncGeneration++;
+      transcriptSyncing = false;
+      setTurnActive(false);
+      selectInbox(null);
+      agentChip.hidden = true;
+      identity = null;
+      busySession = msg;
+      setAgentIdentity("", "");
+      inputEl.placeholder = t("composer.placeholder");
+      commands.setCommands([]);
+      currentCapabilities = {};
+      setCapabilities({edit_regenerate: false, fork: false, fork_at_message: false});
+      $("fork-chat").hidden = true;
+      showBusySession(msg.session, msg.external);
       break;
     case "text":
       appendAgentText(msg.delta ?? msg.text ?? "");
@@ -523,7 +539,9 @@ onLangChange(() => {
   }
   commands.render();
   renderAttachmentTray();
-  if (!turnActive && !transcriptSyncing) reloadTranscript();
+  if (busySession && busySession.session === getSessionId()) {
+    showBusySession(busySession.session, busySession.external);
+  } else if (!turnActive && !transcriptSyncing) reloadTranscript();
 });
 
 // --- boot -------------------------------------------------------------------------

@@ -132,7 +132,7 @@ export function connect() {
     }
   });
   sock.addEventListener("message", (ev) => {
-    if (stale()) return;
+    if (switching || stale()) return;
     let msg;
     try {
       msg = JSON.parse(ev.data);
@@ -147,7 +147,7 @@ export function connect() {
     hideTyping();
     // The next handshake restores approvals still waiting on the server.
     resetConfirms();
-    if ([4401, 4403, 4404, 4411].includes(event.code)) suppressReconnect = true;
+    if (!switching && [4401, 4403, 4404, 4411].includes(event.code)) suppressReconnect = true;
     if (suppressReconnect) {
       setStatus("offline");
       return;
@@ -192,6 +192,7 @@ export function reconnectNow() {
 // reconnectNow() — e.g. picking another session — lifts it.
 export function suspendReconnect() {
   suppressReconnect = true;
+  setStatus("offline");
 }
 
 // --- confirm modal ---------------------------------------------------------------

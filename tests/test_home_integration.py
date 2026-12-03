@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
+import subprocess
+import sys
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -23,6 +27,77 @@ from agentgui.catalog import Catalog, ModelEntry
 from agentgui.server import create_app as create_gui
 from lingchat.server import create_app
 from tests.agentgui_fakes.llm import FakeLLM
+
+
+def test_home_cli_reports_an_existing_owner(tmp_path):
+    root = initialize_profile("daily", destination=tmp_path / "daily")
+    with TestClient(create_app(root, host_home=True, auth_token="secret")) as owner:
+        result = subprocess.run(
+            [sys.executable, "-m", "lingchat", "--home", "-p", str(root)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert result.returncode == 2
+        assert result.stderr.strip() == (
+            "error: failed to start LingChat: a home process already owns this profile"
+        )
+        assert "http://" not in result.stdout
+        assert owner.get("/api/home/inbox?token=secret").status_code == 200
+
+
+def test_home_cli_runs_reserved_service_in_app_lifespan(tmp_path, monkeypatch, capsys):
+    from lingchat.__main__ import main
+
+    root = initialize_profile("daily", destination=tmp_path / "daily")
+    marker = home_socket_path(root / ".lingcore/home", create=True)
+
+    def run(app, **kwargs):
+        assert not marker.exists()
+        with TestClient(app) as client:
+            assert marker.is_socket()
+            assert (
+                client.get(
+                    "/api/home/inbox",
+                    headers={"X-LingChat-Token": app.state.auth_token},
+                ).status_code
+                == 200
+            )
+        assert not marker.exists()
+
+    monkeypatch.setattr("lingchat.__main__.uvicorn.run", run)
+    assert main(["--home", "-p", str(root)]) == 0
+    assert "LingChat: open http://" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("failure", ["corrupt", "locked"])
+def test_both_inboxes_report_unavailable_daily_database(tmp_path, failure):
+    root = initialize_profile("daily", destination=tmp_path / "daily")
+    profile = AgentProfile.load(root)
+    with database(context(profile)) as db:
+        path = Path(db.execute("PRAGMA database_list").fetchone()[2])
+    entry = ModelEntry("daily", "Daily", "lingcore", options={"profile": str(root)})
+    gui = create_gui(
+        catalog=Catalog([entry]), store_path=tmp_path / "gui.db", auth_token="secret"
+    )
+    profile.workspace_path().mkdir(exist_ok=True)
+    sid = gui.state.store.create(entry, str(profile.workspace_path())).id
+    if failure == "corrupt":
+        path.write_bytes(b"corrupt database")
+    with closing(sqlite3.connect(path)) as holder:
+        if failure == "locked":
+            holder.execute("PRAGMA locking_mode=EXCLUSIVE")
+            holder.execute("BEGIN EXCLUSIVE")
+        for app, url in [
+            (create_app(root, auth_token="secret"), "/api/home/inbox"),
+            (gui, f"/api/sessions/{sid}/home/inbox"),
+        ]:
+            with TestClient(app) as client:
+                assert client.get(url).status_code == 401
+                response = client.get(url + "?token=secret")
+                assert response.status_code == 409
+                expected = "not a database" if failure == "corrupt" else "locked"
+                assert expected in response.json()["detail"]
 
 
 def test_lingchat_owns_home_and_serves_local_notifications(tmp_path):

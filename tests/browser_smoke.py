@@ -136,7 +136,13 @@ async def check(browser, gui):
           super(); this.readyState = 0; __sockets.push(this);
           setTimeout(() => {
             this.readyState = 1; this.dispatchEvent(new Event('open'));
-            this.emit({...hello, session: new URL(url).searchParams.get('session') || 'session-a'});
+            const session = new URL(url).searchParams.get('session') || 'session-a';
+            if (session === 'session-held') {
+              this.emit({type: 'session_busy', session, external: true});
+              this.close();
+            } else {
+              this.emit({...hello, session});
+            }
           }, 0);
         }
         emit(data) { this.dispatchEvent(new MessageEvent('message', {data: JSON.stringify(data)})); }
@@ -152,6 +158,7 @@ async def check(browser, gui):
     )
     history_gate = None
     history_requested = asyncio.Event()
+    forks = []
 
     async def serve(route):
         from urllib.parse import urlsplit
@@ -181,15 +188,28 @@ async def check(browser, gui):
                             "message_count": 60,
                             "backend": "claude",
                         }
-                        for value in ("session-a", "session-b")
+                        for value in ("session-a", "session-b", "session-held")
                     ],
                 }
             )
+        elif path == "/api/sessions/session-held/fork":
+            forks.append(route.request.post_data_json)
+            await route.fulfill(json={"id": "session-forked"})
         elif path.startswith("/api/sessions/"):
             if history_gate:
                 history_requested.set()
                 await history_gate.wait()
-            await route.fulfill(json=payload)
+            if path == "/api/sessions/session-held":
+                frame = {"type": "user", "text": "Held conversation"}
+                await route.fulfill(
+                    json={
+                        "title": "session-held",
+                        "turns": [{"seq": 0, "frames": [frame]}],
+                        "messages": [{"seq": 0, "role": "user", "text": frame["text"]}],
+                    }
+                )
+            else:
+                await route.fulfill(json=payload)
         elif path == "/api/models":
             await route.fulfill(
                 json={
@@ -550,6 +570,39 @@ async def check(browser, gui):
         await page.locator("#new-model").select_option("test")
         assert "Antigravity" not in await ask.inner_text()
         await page.locator("#new-chat-cancel").click()
+    # A held session still owns its selection, transcript and fork action. A
+    # delayed history response must not repaint after the user switches away.
+    held = page.locator(".session-select").filter(has_text="session-held")
+    history_gate = asyncio.Event()
+    history_requested.clear()
+    await held.click()
+    await asyncio.wait_for(history_requested.wait(), timeout=5)
+    assert await page.locator("#chat-title").inner_text() == "session-held"
+    assert await held.get_attribute("aria-current") == "true"
+    assert "Question 0" not in await page.locator("#thread").inner_text()
+    await page.locator(".session-select").filter(has_text="session-a").click()
+    await wait(
+        page,
+        "location.hash === '#session-a' && document.querySelectorAll('.tool-card').length === 20",
+    )
+    async with page.expect_event(
+        "requestfinished",
+        predicate=lambda req: req.url.endswith("/api/sessions/session-held"),
+    ):
+        history_gate.set()
+    history_gate = None
+    await page.evaluate("new Promise(resolve => requestAnimationFrame(resolve))")
+    assert await page.get_by_text("Held conversation", exact=True).count() == 0
+    assert await page.locator("#thread .note.error button").count() == 0
+    await held.click()
+    fork = page.locator("#thread .note.error button")
+    await fork.wait_for()
+    assert await page.get_by_text("Held conversation", exact=True).count() == 1
+    assert await page.locator(".tool-card").count() == 0
+    assert await held.get_attribute("aria-current") == "true"
+    await fork.click()
+    await wait(page, "location.hash === '#session-forked'")
+    assert forks == [{"through_seq": None}]
     assert errors == [], errors
     assert await page.evaluate("__csp") == []
     print(

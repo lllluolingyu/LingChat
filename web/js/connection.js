@@ -123,7 +123,7 @@ export function connect() {
     }
   });
   sock.addEventListener("message", (ev) => {
-    if (stale()) return;
+    if (switching || stale()) return;
     let msg;
     try {
       msg = JSON.parse(ev.data);
@@ -182,6 +182,7 @@ export function reconnectNow() {
 // reconnectNow() — e.g. picking another session — lifts it.
 export function suspendReconnect() {
   suppressReconnect = true;
+  setStatus("offline");
 }
 
 // --- confirm modal ---------------------------------------------------------------

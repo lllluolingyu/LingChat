@@ -28,6 +28,7 @@ import {
   refreshSessions,
   renderSnapshot,
   setChatTitle,
+  showBusySession,
   takePendingForkEdit,
 } from "./sessions.js";
 import {
@@ -124,8 +125,8 @@ function reloadTranscript(notes = []) {
   transcriptSyncing = true;
   setTurnActive(false);
   return loadThread()
-    .then(() => {
-      if (generation !== transcriptSyncGeneration) return;
+    .then((current) => {
+      if (!current || generation !== transcriptSyncGeneration) return;
       for (const note of [notes].flat()) {
         if (note.plugin) addPluginNote(note.plugin);
         else addNote(note.kind, note.text);
@@ -202,12 +203,17 @@ function handle(msg) {
       addNote("error", "A turn is already running. Stop it before sending another message.");
       break;
     case "session_busy":
+      if (msg.session !== getSessionId()) break;
       suspendReconnect();
-      addNote(
-        "error",
-        msg.external ? "Another end is using this session." : "This session is open in another tab.",
-        msg.external ? {label: "Fork chat", run: () => forkCurrentSession(null)} : undefined,
-      );
+      transcriptSyncGeneration++;
+      transcriptSyncing = false;
+      setTurnActive(false);
+      selectInbox(null);
+      agentChip.hidden = true;
+      setAgentIdentity("", "");
+      inputEl.placeholder = "Message the agent…";
+      commands.setCommands([]);
+      showBusySession(msg.session, msg.external);
       break;
     case "text":
       appendAgentText(msg.text);
