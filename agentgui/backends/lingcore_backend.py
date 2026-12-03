@@ -56,12 +56,19 @@ from .base import ApproveFn, BackendBase, Capabilities, UserTurn
 
 class ProfileCache:
     def __init__(self) -> None:
+        self.profiles: dict[str, AgentProfile] = {}
         self.loaded: dict[str, tuple[AgentProfile, SessionStore | None]] = {}
+
+    def profile(self, path: str) -> AgentProfile:
+        key = str(Path(path).expanduser().resolve())
+        if key not in self.profiles:
+            self.profiles[key] = AgentProfile.load(key)
+        return self.profiles[key]
 
     def get(self, path: str) -> tuple[AgentProfile, SessionStore | None]:
         key = str(Path(path).expanduser().resolve())
         if key not in self.loaded:
-            profile = AgentProfile.load(key)
+            profile = self.profile(key)
             store, notice = open_store(profile)
             if notice:
                 raise ValueError(notice)
@@ -210,10 +217,7 @@ class LingCoreBackend(BackendBase):
         self.profile = profile.model_copy(deep=True)
         self.profile.workspace = session.workspace
         if session.autonomy == "ask":
-            # LingCore has no per-write approval hook: ``ctx.confirm`` is reached
-            # only from run_shell, skill gating and subagent spawn, never from
-            # write_file/edit_file/patch_file. So "ask before writing" has to be a
-            # tool ceiling, with run_shell kept as the one approvable way to act.
+            # Direct filesystem writers lack a per-write approval hook.
             safe = {
                 "read_file",
                 "list_dir",
@@ -225,7 +229,25 @@ class LingCoreBackend(BackendBase):
                 # Only rewrites the agent's own in-memory checklist.
                 "todo_write",
             }
-            self.profile.tools = [name for name in self.profile.tools if name in safe]
+            if hasattr(self.profile, "with_tool_ceiling"):
+                safe.update(
+                    self.profile.initial_tool_set()
+                    & {
+                        "task_list",
+                        "journal_read",
+                        "memory",
+                        "task_update",
+                        "schedule",
+                        "spawn_agent",
+                        "wait_agent",
+                        "interrupt_agent",
+                    }
+                )
+                self.profile = self.profile.with_tool_ceiling(safe)
+            else:
+                self.profile.tools = [
+                    name for name in self.profile.tools if name in safe
+                ]
             # Skills stay: ``SkillState.effective_tools`` is ceiling ∩ requested, so
             # no skill can grant past the list above, and this is the default mode.
             # ``initial_tools`` is taken verbatim when set, so clear it to mean "the
@@ -235,6 +257,12 @@ class LingCoreBackend(BackendBase):
             self.profile.initial_tools = None
             self.profile.skill_gated_tools = []
         self.options = copy.deepcopy(self.profile.tool_options)
+        if getattr(profile, "home", None) is not None:
+            self.options["_home_workspace"] = str(profile.workspace_path())
+        if session.autonomy == "ask":
+            for name in ("memory", "task_update"):
+                if name in self.profile.tools:
+                    self.options.setdefault(name, {})["confirm_writes"] = True
         if "run_shell" in self.profile.tools:
             self.options.setdefault("run_shell", {})["require_confirmation"] = True
             if session.autonomy == "ask":
@@ -488,13 +516,17 @@ class LingCoreBackend(BackendBase):
         async for event in self.run_turn(UserTurn(text, original.attachments)):
             yield event
 
-    async def fork(self, through_seq: int | None) -> SessionRecord:
-        if not self.native or not self.session.native_id:
+    def fork_stored(
+        self, session: SessionRecord, through_seq: int | None
+    ) -> SessionRecord:
+        _, native = self.cache.get(session.options["profile"])
+        if not native or not session.native_id:
             raise ValueError("forking requires native session history")
-        child = self.native.fork_session(
-            self.session.native_id, through_seq=through_seq
-        )
-        return self.store.clone(self.session, child.id, through_seq)
+        child = native.fork_session(session.native_id, through_seq=through_seq)
+        return self.store.clone(session, child.id, through_seq)
+
+    async def fork(self, through_seq: int | None) -> SessionRecord:
+        return self.fork_stored(self.session, through_seq)
 
     async def close(self) -> None:
         if self.task:

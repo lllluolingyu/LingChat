@@ -8,6 +8,7 @@
 
 import { createAttachmentQueue } from "/shared/attachments.js";
 import { createCommandMenu } from "/shared/command-menu.js";
+import { createHomeInbox } from "/shared/home-inbox.js";
 import {
   LANG_NAMES,
   apply as applyI18n,
@@ -77,6 +78,7 @@ function todoTitle(todos) {
 }
 
 const $ = (id) => document.getElementById(id);
+const selectInbox = createHomeInbox(api, () => t("app.inbox_empty"), () => t("app.inbox_failed"));
 
 const formEl = $("composer");
 const inputEl = $("input");
@@ -176,6 +178,7 @@ function handle(msg) {
       else hideTyping();
       break;
     case "hello": {
+      selectInbox(msg.home_inbox ? `/api/sessions/${encodeURIComponent(msg.session)}/home/inbox` : null);
       updateLimits(msg.limits);
       commands.setCommands(msg.commands);
       identity = msg;
@@ -224,7 +227,8 @@ function handle(msg) {
       break;
     case "session_busy":
       suspendReconnect();
-      addNote("error", t("note.session_busy"));
+      addNote("error", t(msg.external ? "note.session_external" : "note.session_busy"),
+        msg.external ? {label: t("app.fork_chat"), run: () => forkCurrentSession(null)} : undefined);
       break;
     case "text":
       appendAgentText(msg.delta ?? msg.text ?? "");
@@ -534,6 +538,7 @@ initConnection({
   onMessage: handle,
   onConnectedChange: (c) => {
     connected = c;
+    if (!c) selectInbox(null);
     if (!c) attachments.reset();
     if (!c) { setTurnActive(false); resetConfirms(); }
     stopEl.disabled = !c || !turnActive;

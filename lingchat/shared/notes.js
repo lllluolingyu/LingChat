@@ -75,7 +75,7 @@ export function createNotes({ row, scrollToBottom, t = english } = {}) {
     return { done: items.filter((i) => i?.status === "completed").length, total: items.length };
   }
 
-  function addNote(kind, text) {
+  function addNote(kind, text, action) {
     const r = row("event");
     const note = document.createElement("div");
     note.className = `note ${kind}`;
@@ -87,6 +87,16 @@ export function createNotes({ row, scrollToBottom, t = english } = {}) {
       note.appendChild(ic);
     }
     note.appendChild(document.createTextNode(text));
+    if (action) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = action.label;
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try { await action.run(); } finally { button.disabled = false; }
+      });
+      note.append(" ", button);
+    }
     r.appendChild(note);
     scrollToBottom();
   }

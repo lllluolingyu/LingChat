@@ -33,7 +33,7 @@ import logging
 import secrets
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import aclosing, asynccontextmanager
+from contextlib import aclosing, asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -101,6 +101,7 @@ from lingcore.usage import TokenUsage, turn_stats_from_payload
 from pydantic import BaseModel, Field, StrictInt
 
 from lingchat._web import install_browser_assets
+from lingchat.home import SessionBusyError, inbox
 from lingchat.live import LiveChannel, pump_background
 
 
@@ -831,6 +832,7 @@ class WebSession:
             title = meta.title if meta is not None else ""
         return {
             "type": "hello",
+            "home_inbox": getattr(self.profile, "home", None) is not None,
             "commands": getattr(self.agent, "commands", CommandCatalog()).metadata(),
             "agent": self.profile.name,
             "model": self.profile.llm.model,
@@ -934,6 +936,9 @@ def create_app(
     require_auth: bool = True,
     auth_token: str | None = None,
     allowed_origins: list[str] | None = None,
+    host_home: bool = False,
+    lark_config: str | None = None,
+    telegram_config: str | None = None,
 ) -> FastAPI:
     """Build the FastAPI app for a given profile.
 
@@ -952,9 +957,16 @@ def create_app(
     own origin (blocking cross-site WebSocket hijacking from a malicious page).
     Tests pass ``require_auth=False`` to exercise the bridge without the gate.
     """
-    profile = AgentProfile.load(profile_path)
+    home_profile = AgentProfile.load(profile_path)
+    profile = home_profile.model_copy(deep=True) if workspace else home_profile
     if workspace:
+        if getattr(profile, "home", None) is not None:
+            profile.tool_options["_home_workspace"] = str(home_profile.workspace_path())
         profile.workspace = workspace
+    if host_home and getattr(home_profile, "home", None) is None:
+        from lingcore.errors import ConfigError
+
+        raise ConfigError("--home requires a home-enabled profile")
     base_dir = Path.cwd()
 
     token: str | None = None
@@ -998,7 +1010,15 @@ def create_app(
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         nonlocal shutting_down
         try:
-            yield
+            if host_home:
+                from lingcore.home.service import running_home
+
+            async with (
+                running_home(home_profile, lark=lark_config, telegram=telegram_config)
+                if host_home
+                else nullcontext()
+            ):
+                yield
         finally:
             shutting_down = True
             results = await asyncio.gather(
@@ -1030,6 +1050,12 @@ def create_app(
     from lingchat.superagent import install_panel
 
     install_panel(app, profile, _require_token, authenticated=require_auth)
+
+    @app.get("/api/home/inbox", dependencies=[Depends(_require_token)])
+    def home_inbox() -> dict[str, Any]:
+        if not require_auth:
+            raise HTTPException(403, "The home inbox requires authentication")
+        return inbox(profile)
 
     @app.websocket("/ws")
     async def ws_endpoint(
@@ -1072,6 +1098,11 @@ def create_app(
                 attached[sid] = web_session
             web_session.channel.viewer = ws
             await web_session.serve(ws)
+        except SessionBusyError:
+            await ws.send_json(
+                {"type": "session_busy", "session": sid, "external": True}
+            )
+            await ws.close(code=4409)
         except WebSocketDisconnect:
             pass
         finally:
@@ -1215,7 +1246,11 @@ def create_app(
                 await live.aclose()
             finally:
                 attached.pop(session_id, None)
-        if not store.delete(session_id):
+        try:
+            deleted = store.delete(session_id)
+        except SessionBusyError:
+            raise HTTPException(409, "session is active on another end") from None
+        if not deleted:
             raise HTTPException(status_code=404, detail="unknown session")
         return {"ok": True}
 
@@ -1233,6 +1268,8 @@ def create_app(
             )
         try:
             meta = store.rename(session_id, title)
+        except SessionBusyError:
+            raise HTTPException(409, "session is active on another end") from None
         except SessionError:
             raise HTTPException(status_code=404, detail="unknown session") from None
         return meta.model_dump(mode="json")

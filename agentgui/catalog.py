@@ -35,13 +35,24 @@ profile = "~/LingCore/profiles/coding"
 label = "LingCore · cost-effective"
 """
 
-DEFAULT_CATALOG = (
+_CATALOG_WITH_AGY = (
     _ORIGINAL_CATALOG
     + """
 [[model]]
 id = "agy"
 backend = "agy"
 label = "Antigravity default"
+"""
+)
+
+DEFAULT_CATALOG = (
+    _CATALOG_WITH_AGY
+    + """
+[[model]]
+id = "lingcore-daily"
+backend = "lingcore"
+profile = "~/LingCore/profiles/daily"
+label = "LingCore · Daily"
 """
 )
 
@@ -89,7 +100,7 @@ class Catalog:
                 return cls.load_default()
         content = target.read_text(encoding="utf-8")
         # Earlier installations wrote the original defaults on first launch.
-        if path is None and content == _ORIGINAL_CATALOG:
+        if path is None and content in {_ORIGINAL_CATALOG, _CATALOG_WITH_AGY}:
             content = DEFAULT_CATALOG
         return cls.parse(content, target.parent)
 

@@ -24,6 +24,7 @@ def test_existing_default_catalog_gets_agy_but_custom_catalogs_stay_explicit(
     path.parent.mkdir()
     path.write_text(_ORIGINAL_CATALOG)
     assert Catalog.load().entries["agy"].backend == "agy"
+    assert Catalog.load().entries["lingcore-daily"].backend == "lingcore"
     assert path.read_text() == _ORIGINAL_CATALOG
     assert "agy" not in Catalog.load(path).entries
     path.write_text('[[model]]\nid="custom"\nbackend="codex"')

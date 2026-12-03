@@ -27,15 +27,18 @@ from fastapi import (
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from lingcore.background import BackgroundInput
+from lingcore.errors import ConfigError, SessionError
 from lingcore.media_types import (
     FILE_MAX_BYTES,
     IMAGE_MAX_BYTES,
     MAX_ATTACHMENTS,
     TOTAL_ATTACHMENT_MAX_BYTES,
 )
+from lingcore.sessions import SessionStore
 from pydantic import BaseModel, Field, StrictInt
 
 from lingchat._web import install_browser_assets
+from lingchat.home import SessionBusyError, inbox
 from lingchat.live import LiveChannel, pump_background
 
 from .attachments import content_disposition, display_turns, validate_attachments
@@ -65,6 +68,7 @@ _DELTA_FLUSH_SECONDS = 1.0
 class SessionCreate(BaseModel):
     model_id: str
     workspace: str
+    fork_native_id: str | None = None
     # Typed, so an unknown level is a 422 from pydantic before the store is asked.
     autonomy: Autonomy = "ask"
 
@@ -311,6 +315,8 @@ class ChatConnection:
             autonomy=self.session.autonomy,
             title=self.session.title,
             capabilities=self.backend.capabilities.to_wire(),
+            home_inbox=getattr(getattr(self.backend, "profile", None), "home", None)
+            is not None,
             commands=getattr(self.backend, "commands_metadata", lambda: [])(),
             limits={
                 "max_attachments": MAX_ATTACHMENTS,
@@ -662,8 +668,20 @@ def create_app(
                     for entry in discovered:
                         models_catalog.entries.setdefault(entry.id, entry)
                     models_loaded = True
+        choices = []
+        for entry in models_catalog.entries.values():
+            choice = entry.to_wire()
+            if entry.backend == "lingcore":
+                try:
+                    profile = profiles.profile(entry.options["profile"])
+                except (ConfigError, OSError):
+                    pass  # A broken catalog entry must not hide other models.
+                else:
+                    if getattr(profile, "home", None) is not None:
+                        choice["home_workspace"] = str(profile.workspace_path())
+            choices.append(choice)
         return {
-            "models": [entry.to_wire() for entry in models_catalog.entries.values()],
+            "models": choices,
             "notice": model_notice,
             "workspace": str(Path.cwd()),
             "recent_workspaces": list(
@@ -675,6 +693,34 @@ def create_app(
     async def health() -> dict[str, Any]:
         return await doctor(models_catalog)
 
+    def home_sessions(model_id: str) -> SessionStore:
+        entry = models_catalog.entries.get(model_id)
+        if not require_auth:
+            raise HTTPException(403, "Home sessions require authentication")
+        if not entry or entry.backend != "lingcore":
+            raise HTTPException(404, "This model has no home sessions")
+        path = entry.options["profile"]
+        try:
+            if getattr(profiles.profile(path), "home", None) is None:
+                raise HTTPException(404, "This profile has no home sessions")
+            _, native = profiles.get(path)
+        except (ConfigError, SessionError, OSError, ValueError):
+            raise HTTPException(409, "Could not open home session history") from None
+        if native is None:
+            raise HTTPException(409, "This profile has session history disabled")
+        return native
+
+    @app.get("/api/home/sessions", dependencies=[Depends(auth)])
+    async def list_home_sessions(model_id: str) -> dict[str, Any]:
+        native = home_sessions(model_id)
+        return {
+            "sessions": [
+                {"id": s.id, "title": s.title}
+                for s in native.list(limit=100)
+                if s.message_count
+            ]
+        }
+
     @app.get("/api/sessions", dependencies=[Depends(auth)])
     async def sessions() -> dict[str, Any]:
         return {"enabled": True, "sessions": store.list_sessions()}
@@ -685,10 +731,51 @@ def create_app(
         if entry is None:
             raise HTTPException(422, "unknown model; select an entry from /api/models")
         try:
-            rec = store.create(entry, body.workspace, body.autonomy)
+            if entry.backend == "lingcore":
+                profile = profiles.profile(entry.options["profile"])
+                if (
+                    getattr(profile, "home", None) is not None
+                    and Path(body.workspace).expanduser().resolve()
+                    == profile.workspace_path()
+                ):
+                    profile.workspace_path().mkdir(parents=True, exist_ok=True)
+            if body.fork_native_id is None:
+                rec = store.create(entry, body.workspace, body.autonomy)
+            else:
+                native = home_sessions(body.model_id)
+                source = native.get(body.fork_native_id)
+                if source is None or source.delegation is not None:
+                    raise HTTPException(404, "Unknown home conversation")
+                forked = native.fork_session(source.id)
+                try:
+                    rec = store.create(
+                        entry,
+                        body.workspace,
+                        body.autonomy,
+                        native_id=forked.id,
+                        title=forked.title,
+                    )
+                except Exception:
+                    native.delete(forked.id)
+                    raise
+        except SessionError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except (ConfigError, OSError):
+            raise HTTPException(
+                422, "Could not open the LingCore profile or its workspace"
+            ) from None
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         return rec.to_wire()
+
+    @app.get("/api/sessions/{sid}/home/inbox", dependencies=[Depends(auth)])
+    def home_inbox(sid: str) -> dict[str, Any]:
+        if not require_auth:
+            raise HTTPException(403, "The home inbox requires authentication")
+        rec = get(sid)
+        if rec.backend != "lingcore":
+            raise HTTPException(404, "This backend has no home inbox")
+        return inbox(profiles.profile(rec.options["profile"]))
 
     @app.get("/api/sessions/{sid}", dependencies=[Depends(auth)])
     async def transcript(sid: str) -> dict[str, Any]:
@@ -744,6 +831,8 @@ def create_app(
             return "deny"
 
         try:
+            if conn is None and isinstance(backend, LingCoreBackend) and rec.native_id:
+                return backend.fork_stored(rec, body.through_seq).to_wire()
             if not conn:
                 await backend.start(rec, deny)
             if not backend.capabilities.fork:
@@ -850,6 +939,11 @@ def create_app(
                 )
                 attached[rec.id] = conn
             await conn.serve(ws)
+        except SessionBusyError:
+            await ws.send_json(
+                {"type": "session_busy", "session": rec.id, "external": True}
+            )
+            await ws.close(code=4409)
         except WebSocketDisconnect:
             pass
         except Exception as exc:

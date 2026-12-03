@@ -385,7 +385,7 @@ function switchSession(id, forkEdit = null) {
 
 export async function forkCurrentSession(throughSeq, regenerateText = undefined) {
   const source = sessionId;
-  if (!source || !Number.isInteger(throughSeq) || throughSeq < 0) return false;
+  if (!source || (throughSeq !== null && (!Number.isInteger(throughSeq) || throughSeq < 0))) return false;
   let response;
   try {
     response = await api(`/api/sessions/${encodeURIComponent(source)}/fork`, {

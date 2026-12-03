@@ -432,9 +432,38 @@ export async function forkCurrentSession(throughSeq, regenerateText = undefined)
 // Catalog entries by id, so the picker can draw the selected model's mark
 // without refetching. Reset on every fill.
 let modelsById = new Map();
+let defaultWorkspace = "";
+let suggestedWorkspace = "";
+let historyRequest = 0;
+
+async function fillHomeHistory(model) {
+  const field = $("home-history-field");
+  const select = $("home-history");
+  if (model && select.dataset.model === model.id) return;
+  const generation = ++historyRequest;
+  select.dataset.model = model?.id || "";
+  field.hidden = true;
+  select.replaceChildren(new Option(t("newchat.fresh_history"), ""));
+  if (!model?.home_workspace) return;
+  try {
+    const res = await api(`/api/home/sessions?model_id=${encodeURIComponent(model.id)}`);
+    if (!res.ok) return;
+    const { sessions } = await res.json();
+    if (generation !== historyRequest || !sessions.length) return;
+    for (const session of sessions) {
+      select.add(new Option(t("newchat.copy_history", { title: session.title || session.id.slice(0, 8) }), session.id));
+    }
+    field.hidden = false;
+  } catch { /* Fresh conversations are available while history is offline. */ }
+}
 
 function syncModelSelection() {
   const model = modelsById.get($("new-model").value);
+  fillHomeHistory(model);
+  const workspace = $("new-workspace");
+  const nextWorkspace = model?.home_workspace || defaultWorkspace;
+  if (!workspace.value || workspace.value === suggestedWorkspace) workspace.value = nextWorkspace;
+  suggestedWorkspace = nextWorkspace;
   $("new-model-mark").innerHTML = markFor(model);
   const ask = $("new-autonomy").querySelector('[value="ask"]');
   ask.dataset.i18n = model?.backend === "agy" ? "newchat.agy_default" : "newchat.autonomy_ask";
@@ -456,14 +485,18 @@ function fillModels(data) {
     select.append(group);
   }
   if (selected && data.models.some((m) => m.id === selected)) select.value = selected;
+  defaultWorkspace = data.recent_workspaces?.[0] || data.workspace || "";
   syncModelSelection();
-  if (!$("new-workspace").value) $("new-workspace").value = data.recent_workspaces?.[0] || data.workspace || "";
   $("recent-workspaces").replaceChildren(...(data.recent_workspaces || []).map((path) => {
     const option = document.createElement("option"); option.value = path; return option;
   }));
 }
 
 export async function newChat() {
+  historyRequest++;
+  $("home-history").dataset.model = "";
+  $("home-history").replaceChildren();
+  $("home-history-field").hidden = true;
   closeSidebar();
   const dialog = $("new-chat-dialog");
   if (!dialog.open) dialog.showModal();
@@ -486,7 +519,8 @@ $("new-chat-form").addEventListener("submit", async (event) => {
   try {
     const response = await api("/api/sessions", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model_id: $("new-model").value, workspace: $("new-workspace").value, autonomy: $("new-autonomy").value }),
+      body: JSON.stringify({ model_id: $("new-model").value, workspace: $("new-workspace").value, autonomy: $("new-autonomy").value,
+        fork_native_id: $("home-history").value || null }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : t("newchat.failed"));

@@ -1,0 +1,14 @@
+#home-inbox {
+  margin: 0 12px 8px;
+  padding: 8px 10px;
+  max-height: 40vh;
+  overflow: auto;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.85rem;
+}
+#home-inbox summary { cursor: pointer; font-weight: 600; }
+#home-inbox ol { list-style: none; margin: 0; padding: 0; }
+#home-inbox li { padding: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#home-inbox li + li { border-top: 1px solid var(--border); }
+#home-inbox time { display: block; font-size: 0.75rem; }
+#home-inbox output:not(:empty) { display: block; padding-top: 8px; }

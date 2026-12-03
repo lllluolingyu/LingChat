@@ -111,6 +111,7 @@ async def check(browser, gui):
         "session": "session-a",
         "title": "Browser regression",
         "agent": "Test",
+        "home_inbox": True,
         "model": "fake",
         "backend": "claude",
         "autonomy": "ask",
@@ -158,6 +159,16 @@ async def check(browser, gui):
         path = urlsplit(route.request.url).path
         if path == "/api/superagent":
             await route.fulfill(json={"enabled": False, "tickets": []})
+        elif path.endswith("/home/inbox"):
+            await route.fulfill(
+                json={
+                    "notifications": [
+                        {"created": 1765000000, "body": "Train at <b>10:00</b>"}
+                    ]
+                }
+            )
+        elif path == "/api/home/sessions":
+            await route.fulfill(json={"sessions": [{"id": "s1", "title": "Trip"}]})
         elif path == "/api/sessions":
             await route.fulfill(
                 json={
@@ -185,6 +196,12 @@ async def check(browser, gui):
                     "models": [
                         {"id": "test", "label": "Test", "backend": "claude"},
                         {"id": "agy", "label": "Antigravity default", "backend": "agy"},
+                        {
+                            "id": "daily",
+                            "label": "Daily",
+                            "backend": "lingcore",
+                            "home_workspace": "/tmp/home-notes",
+                        },
                     ],
                     "workspace": "/tmp",
                 }
@@ -207,6 +224,13 @@ async def check(browser, gui):
     await page.route("http://lingchat.test/**", serve)
     await page.goto("http://lingchat.test/#session-a")
     await wait(page, "document.querySelectorAll('.tool-card').length === 20")
+    await page.locator("#home-inbox summary").click()
+    await wait(
+        page,
+        "document.querySelector('#home-inbox li')?.textContent.includes('Train at <b>10:00</b>')",
+    )
+    assert await page.locator("#home-inbox b").count() == 0
+    await page.locator("#home-inbox summary").click()
     await page.locator("#input").fill("/plan")
     await page.locator("#input").press("Enter")
     assert await page.evaluate("__sent.at(-1).text") == "/plan"
@@ -512,10 +536,16 @@ async def check(browser, gui):
 
     if gui:
         await page.locator("#new-chat").click()
-        await wait(page, "document.querySelector('#new-model').options.length === 2")
-        assert await page.locator("#new-model optgroup").count() == 2
+        await wait(page, "document.querySelector('#new-model').options.length === 3")
+        assert await page.locator("#new-model optgroup").count() == 3
+        await page.locator("#new-model").select_option("daily")
+        await wait(page, "document.querySelector('#home-history').options.length === 2")
+        assert await page.locator("#new-workspace").input_value() == "/tmp/home-notes"
+        await page.locator("#home-history").select_option("s1")
         ask = page.locator('#new-autonomy option[value="ask"]')
         await page.locator("#new-model").select_option("agy")
+        assert await page.locator("#home-history-field").is_hidden()
+        assert await page.locator("#home-history").input_value() == ""
         assert "Antigravity" in await ask.inner_text()
         await page.locator("#new-model").select_option("test")
         assert "Antigravity" not in await ask.inner_text()

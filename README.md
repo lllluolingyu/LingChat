@@ -46,6 +46,35 @@ for the few surfaces that genuinely float over the transcript. The ladder is
 documented at the top of `agentgui/web/style.css`; read it before giving a
 component a fill, a border or a shadow it does not already have.
 
+## Daily home
+
+From this directory, run `uv run lingchat --home -p ../profiles/daily` to host
+the browser, CLI socket and scheduler together. The printed URL opens the
+authenticated owner's browser end. A terminal can join the same service with
+`lingcore home chat -p ../profiles/daily`. Supply `--lark-config PATH` or
+`--telegram-config PATH` to include configured chat channels. Install the
+corresponding `lingcore[lark]` or `lingcore[telegram]` extra in LingChat's
+Python environment. If another
+process already runs home, start LingChat without `--home` to use the shared
+profile alongside it. One process holds the scheduler lock.
+
+**Home inbox** in the sidebar shows the latest 100 delivered local
+notifications and refreshes while open. Open a session held by another end
+and choose **Fork chat** to continue its history in the browser.
+
+In AgentGUI, select **LingCore · Daily** in **New chat**. Its default catalog
+path is `~/LingCore/profiles/daily`. For another installation path, set the
+entry's `profile` in `~/.config/agentgui/models.toml`. **Start from** can copy
+a conversation from the profile, including sessions created in the CLI or a
+linked chat. The suggested workspace is the home's workspace. Choosing
+another directory changes file tools for that conversation. Scheduled file
+watches and commands still use the home workspace shown at approval.
+
+In **Ask** mode, the LingCore adapter reads the task list and journal and asks
+for each memory, task or schedule change. Worker roles offered by the selected
+profile inherit the GUI's active tool permissions. AgentGUI uses the scheduler
+running in LingChat or `lingcore home serve`.
+
 ## Multi-backend AgentGUI
 
 This repository also contains `agentgui`, a local GUI for Claude Code, Codex,

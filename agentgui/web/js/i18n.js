@@ -21,6 +21,13 @@ export const LANG_NAMES = { zh: "中文", en: "English" };
 
 // key: { en, zh }. Interpolation is `{name}`; see t().
 const STRINGS = {
+  "newchat.home_history": { en: "Start from", zh: "会话来源" },
+  "newchat.fresh_history": { en: "New conversation", zh: "新会话" },
+  "newchat.copy_history": { en: "Copy of {title}", zh: "创建「{title}」的副本" },
+  "note.session_external": { en: "Another end is using this session.", zh: "此会话正在其他客户端使用。" },
+  "app.home_inbox": { en: "Home inbox", zh: "家庭助理收件箱" },
+  "app.inbox_empty": { en: "No local notifications yet.", zh: "暂无本地通知。" },
+  "app.inbox_failed": { en: "Could not load notifications.", zh: "无法加载通知。" },
   // --- chrome ---------------------------------------------------------------
   "app.sessions": { en: "Sessions", zh: "会话" },
   "app.stored_sessions": { en: "Stored sessions", zh: "已存对话" },

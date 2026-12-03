@@ -60,7 +60,19 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--port", type=int, default=8000, help="Port to bind (default 8000)."
     )
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--home",
+        action="store_true",
+        help="Host this profile's scheduler and local CLI socket in LingChat",
+    )
+    parser.add_argument("--lark-config", help="Lark channel configuration for --home")
+    parser.add_argument(
+        "--telegram-config", help="Telegram polling configuration for --home"
+    )
+    args = parser.parse_args(argv)
+    if (args.lark_config or args.telegram_config) and not args.home:
+        parser.error("channel configuration requires --home")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -77,7 +89,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     try:
-        app = create_app(args.profile, workspace=args.workspace)
+        app = create_app(
+            args.profile,
+            workspace=args.workspace,
+            host_home=args.home,
+            lark_config=args.lark_config,
+            telegram_config=args.telegram_config,
+        )
     except LingCoreError as exc:
         print(f"error: failed to start LingChat: {exc}", file=sys.stderr)
         return 2

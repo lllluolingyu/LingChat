@@ -8,6 +8,7 @@ import { installSuperagentPanel, renderRunProgress } from "./superagent.js";
 
 import { createAttachmentQueue } from "/shared/attachments.js";
 import { createCommandMenu } from "/shared/command-menu.js";
+import { createHomeInbox } from "/shared/home-inbox.js";
 import {
   api,
   connect,
@@ -61,6 +62,7 @@ import {
 } from "./thread.js";
 
 const $ = (id) => document.getElementById(id);
+const selectInbox = createHomeInbox(api, () => "No local notifications yet.", () => "Could not load notifications.");
 
 const formEl = $("composer");
 const inputEl = $("input");
@@ -158,6 +160,7 @@ function handle(msg) {
       showTyping();
       break;
     case "hello": {
+      selectInbox(msg.home_inbox ? "/api/home/inbox" : null);
       updateLimits(msg.limits);
       commands.setCommands(msg.commands);
       const agentName = msg.agent || "the agent";
@@ -202,7 +205,8 @@ function handle(msg) {
       suspendReconnect();
       addNote(
         "error",
-        "This session is open in another tab — close it there, or pick another session.",
+        msg.external ? "Another end is using this session." : "This session is open in another tab.",
+        msg.external ? {label: "Fork chat", run: () => forkCurrentSession(null)} : undefined,
       );
       break;
     case "text":
