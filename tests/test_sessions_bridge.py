@@ -234,7 +234,7 @@ def test_compaction_event_is_forwarded(tmp_path):
         extra=(
             "memory:\n"
             "  max_messages: 50\n"
-            "  max_tokens: 120\n"
+            "  max_tokens: 1200\n"
             "  compaction:\n"
             "    enabled: true\n"
             "    compact_at_ratio: 0.1\n"
@@ -254,7 +254,7 @@ def test_compaction_event_is_forwarded(tmp_path):
 
     with client.websocket_connect("/ws") as ws:
         sid = ws.receive_json()["session"]
-        ws.send_json({"type": "user", "text": "first " + ("padding " * 40)})
+        ws.send_json({"type": "user", "text": "first " + ("padding " * 120)})
         _drain_until(ws, "turn_end")
 
         ws.send_json({"type": "user", "text": "second question"})
