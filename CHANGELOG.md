@@ -5,6 +5,8 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-12
+
 ### Changed
 
 - Requires LingCore 0.7.1 or later in the 0.7 series for `Agent.context` and
@@ -361,7 +363,8 @@ Notable user-facing LingChat changes are documented here. The project follows
 - Initial browser frontend with authenticated WebSocket streaming, tool
   confirmation, multimodal attachments, and profile-scoped session history.
 
-[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/lllluolingyu/LingChat/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/lllluolingyu/LingChat/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/lllluolingyu/LingChat/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/lllluolingyu/LingChat/compare/v0.5.1...v0.6.0
