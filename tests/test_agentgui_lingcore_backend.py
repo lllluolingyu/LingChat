@@ -46,6 +46,39 @@ def test_lingcore_stream_is_unified(tmp_path: Path):
     assert frames[-1]["type"] == "final"
 
 
+def test_siwc_profile_uses_the_lingcore_agentgui_backend(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    profile = tmp_path / "siwc.yaml"
+    profile.write_text(
+        f"name: chatgpt\nworkspace: {workspace}\n"
+        "llm:\n  backend: openai-siwc\n  model: gpt-listed\n"
+        "tools: []\n"
+    )
+
+    async def run():
+        store = Store(tmp_path / "gui.db")
+        entry = ModelEntry(
+            "siwc",
+            "ChatGPT via LingCore",
+            "lingcore",
+            options={"profile": str(profile)},
+        )
+        session = store.create(entry, str(workspace))
+        backend = LingCoreBackend(store, ProfileCache(), FakeLLM)
+        await backend.start(session, lambda request: asyncio.sleep(0, result="deny"))
+        frames = [frame.to_wire() async for frame in backend.run_turn(UserTurn("hi"))]
+        selected_provider = backend.profile.llm.backend
+        await backend.close()
+        store.close()
+        return frames, selected_provider
+
+    frames, provider = asyncio.run(run())
+    assert provider == "openai-siwc"
+    assert frames[0] == {"type": "text", "delta": "hello"}
+    assert frames[-1]["type"] == "final"
+
+
 def test_ask_mode_keeps_only_tools_that_read_or_ask(tmp_path: Path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

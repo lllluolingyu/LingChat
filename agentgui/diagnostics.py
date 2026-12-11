@@ -113,18 +113,45 @@ async def doctor(catalog: Catalog) -> dict[str, Any]:
             )
             continue
         env = profile.llm.api_key_env
-        try:
-            profile.llm.resolve_api_key()
-            has_key = True
-        except ConfigError:
-            has_key = False
-        key = (
-            "not required"
-            if not env
-            else f"{env} configured"
-            if has_key
-            else f"{env} is not set"
-        )
+        if profile.llm.backend == "openai-siwc":
+            from lingcore.siwc import SIWC_PLAN_SCOPE, SIWCAuth
+
+            try:
+                account = SIWCAuth(profile.llm.siwc_account).store.account()
+            except ConfigError:
+                has_key = False
+                key = "not connected; run `lingcore siwc login`"
+            else:
+                refresh_token = account.get("refresh_token")
+                scopes = account.get("scopes")
+                has_key = (
+                    isinstance(refresh_token, str)
+                    and bool(refresh_token)
+                    and isinstance(scopes, list)
+                    and all(isinstance(scope, str) for scope in scopes)
+                    and SIWC_PLAN_SCOPE in scopes
+                )
+                key = (
+                    "SIWC session saved with ChatGPT plan permission"
+                    if has_key
+                    else (
+                        "session saved without ChatGPT plan permission; run "
+                        "`lingcore siwc login --account <client-id> --consent`"
+                    )
+                )
+        else:
+            try:
+                profile.llm.resolve_api_key()
+                has_key = True
+            except ConfigError:
+                has_key = False
+            key = (
+                "not required"
+                if not env
+                else f"{env} configured"
+                if has_key
+                else f"{env} is not set"
+            )
         checks.append(
             {
                 "name": f"Profile: {path}",

@@ -97,6 +97,41 @@ enable it. The multi-backend implementation lives under `agentgui/`, its
 browser assets under `agentgui/web/`, and its adapter tests under
 `tests/test_agentgui_*.py` and `tests/agentgui_fakes/`.
 
+### Sign in with ChatGPT through LingCore
+
+Connect the account with LingCore, then list the model slugs enabled for that
+account:
+
+```bash
+lingcore siwc login
+lingcore siwc models
+```
+
+Set the LingCore profile's `llm` section to use a slug from that list:
+
+```yaml
+llm:
+  backend: openai-siwc
+  model: replace-with-a-listed-model-slug
+```
+
+The legacy LingChat UI can serve that profile with
+`uv run lingchat --profile /absolute/path/to/profile.yaml`. In AgentGUI, add a
+LingCore profile entry to `~/.config/agentgui/models.toml` and select it in
+**New chat**:
+
+```toml
+[[model]]
+id = "chatgpt-siwc"
+backend = "lingcore"
+profile = "/absolute/path/to/profile.yaml"
+label = "ChatGPT · LingCore"
+```
+
+AgentGUI's installation checks inspect the saved SIWC account and plan-use
+permission locally. They do not refresh tokens or send credentials to the
+browser UI.
+
 The local compatibility check for this checkout streamed a reply with Codex CLI
 0.172.0, Claude Code 2.1.332 (Claude Agent SDK 0.2.159), and Antigravity CLI
 1.5.17. The Codex adapter tests validate its requests and approval responses
