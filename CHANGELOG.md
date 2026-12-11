@@ -5,6 +5,12 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+### Changed
+
+- Requires LingCore 0.7.1 or later in the 0.7 series for `Agent.context` and
+  `SessionBusyError`. Rename the top-level `memory:` section of existing
+  profiles to `context:` and role limits to `context_window:`.
+
 ## [0.7.0] - 2026-11-15
 
 ### Added
