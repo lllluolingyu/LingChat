@@ -8,14 +8,6 @@ from fastapi import HTTPException
 from lingcore.config import AgentProfile
 from lingcore.errors import ToolError
 
-try:
-    from lingcore.errors import SessionBusyError
-except ImportError:  # Older 0.7.x cores have no typed cross-process conflict.
-    from lingcore.errors import SessionError
-
-    class SessionBusyError(SessionError):  # type: ignore[no-redef]
-        pass
-
 
 def inbox(profile: AgentProfile) -> dict[str, Any]:
     if getattr(profile, "home", None) is None:

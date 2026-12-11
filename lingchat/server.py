@@ -49,12 +49,12 @@ from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from lingcore.config import AgentProfile
-from lingcore.errors import SessionError
+from lingcore.errors import SessionBusyError, SessionError
 from lingcore.sessions import is_session_id, new_session_id, open_store
 from pydantic import BaseModel, Field, StrictInt
 
 from lingchat._web import install_browser_assets
-from lingchat.home import SessionBusyError, inbox
+from lingchat.home import inbox
 from lingchat.protocol import _content_disposition, _replay_events, _stored_to_display
 from lingchat.protocol import _event_to_msg as _event_to_msg
 from lingchat.session import LLMFactory, WebSession
@@ -394,7 +394,7 @@ def create_app(
         if session_id in attached and (
             live is None or live.channel.viewer is not None or live.busy
         ):
-            # A live SessionMemory would lazily re-create the row on its next
+            # A live SessionContext would lazily re-create the row on its next
             # append — deleting under it would just resurrect a husk.
             raise HTTPException(
                 status_code=409, detail="session is connected or still running"

@@ -468,7 +468,7 @@ class WebSession:
         return {
             "messages": [
                 _stored_to_display(seq, message)
-                for seq, message in enumerate(self.agent.memory.messages)
+                for seq, message in enumerate(self.agent.context.messages)
             ],
             "events": [],
         }

@@ -309,7 +309,7 @@ async def test_outbound_disconnect_keeps_agent_stream_running(tmp_path):
     # Explicit stream ownership makes cleanup synchronous with _run_turn: the
     # accepted user input remains, but no turn lease or partial answer does.
     assert session.agent._turn_checkpoint is None
-    assert [message.content for message in session.agent.memory.messages] == [
+    assert [message.content for message in session.agent.context.messages] == [
         "first",
         "disconnected reply",
     ]

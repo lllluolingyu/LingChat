@@ -167,7 +167,7 @@ async def test_monitor_waits_for_active_turn_then_wakes_detached_agent(
         pending = runtime.pending if gui else runtime._pending_confirms
         await wait_until(lambda: bool(pending))
         assert len(fake.messages) == 3
-        monitor = next(m for m in agent.memory.messages if m.name == "monitor")
+        monitor = next(m for m in agent.context.messages if m.name == "monitor")
         assert "watched file changed" in monitor.content
         async with Socket(app, sid) as ws:
             hello = await ws.recv()

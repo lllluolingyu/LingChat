@@ -232,7 +232,7 @@ def test_compaction_event_is_forwarded(tmp_path):
     profile = _write_profile(
         tmp_path,
         extra=(
-            "memory:\n"
+            "context:\n"
             "  max_messages: 50\n"
             "  max_tokens: 120\n"
             "  compaction:\n"

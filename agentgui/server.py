@@ -25,12 +25,12 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from lingcore.errors import ConfigError, SessionError
+from lingcore.errors import ConfigError, SessionBusyError, SessionError
 from lingcore.sessions import SessionStore
 from pydantic import BaseModel, Field, StrictInt
 
 from lingchat._web import install_browser_assets
-from lingchat.home import SessionBusyError, inbox
+from lingchat.home import inbox
 
 from .attachments import content_disposition, display_turns
 from .backends.agy_backend import AgyBackend
