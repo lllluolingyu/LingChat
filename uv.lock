@@ -1070,6 +1070,7 @@ dev = [
     { name = "pymupdf", specifier = "==1.27.2.3" },
     { name = "pytest", specifier = "==9.0.3" },
     { name = "pytest-asyncio", specifier = "==1.4.0" },
+    { name = "pytest-xdist", specifier = "==3.8.0" },
     { name = "python-telegram-bot", extras = ["rate-limiter", "webhooks"], specifier = "==22.8" },
     { name = "ruff", specifier = "==0.16.1" },
 ]

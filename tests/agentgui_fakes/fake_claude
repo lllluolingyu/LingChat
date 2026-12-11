@@ -8,7 +8,8 @@ import time
 import uuid
 from pathlib import Path
 
-if "--version" in sys.argv:
+# The SDK probes `claude -v` with a 2 s timeout; answer it instead of hanging.
+if "--version" in sys.argv or sys.argv[1:] == ["-v"]:
     print("2.1.281 (Claude Code)")
     sys.exit(0)
 

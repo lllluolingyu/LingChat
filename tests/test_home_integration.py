@@ -71,7 +71,9 @@ def test_home_cli_runs_reserved_service_in_app_lifespan(tmp_path, monkeypatch, c
 
 
 @pytest.mark.parametrize("failure", ["corrupt", "locked"])
-def test_both_inboxes_report_unavailable_daily_database(tmp_path, failure):
+def test_both_inboxes_report_unavailable_daily_database(tmp_path, failure, monkeypatch):
+    # The held lock never clears, so do not wait out the production busy timeout.
+    monkeypatch.setattr("lingcore.home.state.BUSY_TIMEOUT", 0.05)
     root = initialize_profile("daily", destination=tmp_path / "daily")
     profile = AgentProfile.load(root)
     with database(context(profile)) as db:
