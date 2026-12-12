@@ -398,7 +398,13 @@ def test_agentgui_keeps_one_copy_of_a_mid_turn_plugin_notice(tmp_path):
 
 
 @pytest.mark.parametrize("background", [False, True])
-async def test_backend_preserves_read_only_command_with_attachments(background):
+@pytest.mark.parametrize(
+    ("read_only", "tools"),
+    [(True, frozenset({"agenda_read"})), (False, frozenset())],
+)
+async def test_backend_preserves_command_limits_with_attachments(
+    background, read_only, tools
+):
     from lingcore.background import BackgroundInput
     from lingcore.events import Final
     from lingcore.media import attachment_from_bytes
@@ -410,7 +416,7 @@ async def test_backend_preserves_read_only_command_with_attachments(background):
 
     class Agent:
         commands = CommandCatalog(
-            [Command("today", "Agenda $ARGUMENTS", read_only=True)]
+            [Command("today", "Agenda $ARGUMENTS", read_only=read_only, tools=tools)]
         )
 
         async def run(self, incoming):
@@ -418,7 +424,8 @@ async def test_backend_preserves_read_only_command_with_attachments(background):
             assert incoming.display_text == "/today travel"
             assert incoming.attachments == [attachment]
             assert isinstance(incoming, BackgroundInput) == background
-            assert incoming.read_only
+            assert incoming.read_only is read_only
+            assert incoming.command_tools == tools
             yield Final("done")
 
     backend = LingCoreBackend(SimpleNamespace(), ProfileCache())

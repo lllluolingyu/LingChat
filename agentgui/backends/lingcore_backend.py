@@ -342,6 +342,7 @@ class LingCoreBackend(BackendBase):
             display_text=incoming.display_text,
             attachments=inp.attachments,
             read_only=incoming.read_only,
+            command_tools=incoming.command_tools,
         )
         self.task = asyncio.current_task()
         self.shell_commands.clear()

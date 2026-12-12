@@ -5,6 +5,14 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-12
+
+### Fixed
+
+- AgentGUI preserves each slash command's tool limits in foreground and
+  background turns, including commands that explicitly allow no tools.
+  This requires LingCore 0.7.3 or later in the 0.7 series.
+
 ## [0.7.2] - 2026-12-12
 
 ### Fixed
@@ -15,11 +23,43 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [0.7.1] - 2026-12-12
 
+### Added
+
+- AgentGUI supports [Antigravity CLI](README.md#antigravity-cli) through
+  the `agy` backend. It streams replies, thinking and tool results, accepts
+  images and approvals, and supports Stop and native session resume.
+  The default mode follows Antigravity's permission rules, which may
+  already allow workspace edits.
+- [Daily home](README.md#daily-home) can run alongside the browser in one
+  process with `lingchat --home -p PATH`. The service hosts the local
+  console and scheduler and can also run configured Telegram and Lark
+  channels. Both frontends show recent local notifications in **Home inbox**.
+- **Fork chat** in LingChat and **Start from** in AgentGUI let users
+  continue a copy of a LingCore conversation from another client.
+  AgentGUI's **Ask** mode reads Daily tasks and journal entries and asks
+  for approval before changing memory, tasks or schedules.
+- Both frontends support [Sign in with ChatGPT through LingCore](README.md#sign-in-with-chatgpt-through-lingcore)
+  with `openai-siwc` profiles. AgentGUI checks the selected account and
+  plan-use consent locally.
+
 ### Changed
 
+- New and unmodified default AgentGUI catalogs include **Antigravity
+  default** and **LingCore · Daily**. Customized catalogs keep their own
+  entries. The Codex adapter's compatibility tests now use the 0.172.0
+  app-server schema.
+- LingCore worker roles inherit the tool permissions active in AgentGUI.
+  A workspace override applies to the conversation. Scheduled commands
+  and file watches continue to use the home workspace.
 - Requires LingCore 0.7.1 or later in the 0.7 series for `Agent.context` and
   `SessionBusyError`. Rename the top-level `memory:` section of existing
   profiles to `context:` and role limits to `context_window:`.
+
+### Fixed
+
+- A busy-session notice appears in the selected thread. Starting
+  `lingchat --home` reports when another process already owns the service.
+  Both inboxes report when the Daily database is unavailable.
 
 ## [0.7.0] - 2026-11-15
 
@@ -366,12 +406,21 @@ Notable user-facing LingChat changes are documented here. The project follows
 - Disconnecting cancels the in-flight turn. Completed-state replay is durable,
   but detached execution across browser disconnects is not implemented.
 
-## [0.1.0] - 2026-06-09
+## [0.1.0] - 2026-07-14
 
-- Initial browser frontend with authenticated WebSocket streaming, tool
-  confirmation, multimodal attachments, and profile-scoped session history.
+- The first commit declaring version 0.1.0 added a per-launch token for
+  WebSocket and REST access. Binding outside loopback requires
+  `--allow-remote`.
+- By this untagged preview, the browser supported multimodal attachments
+  and a sidebar for resuming, renaming and deleting profile sessions.
 
-[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.7.2...HEAD
+## [0.0.1] - 2026-06-09
+
+- The initial untagged browser frontend streamed LingCore responses over
+  WebSocket and prompted for tool confirmation.
+
+[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/lllluolingyu/LingChat/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/lllluolingyu/LingChat/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/lllluolingyu/LingChat/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/lllluolingyu/LingChat/compare/v0.6.1...v0.7.0
@@ -385,3 +434,5 @@ Notable user-facing LingChat changes are documented here. The project follows
 [0.3.1]: https://github.com/lllluolingyu/LingChat/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/lllluolingyu/LingChat/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/lllluolingyu/LingChat/releases/tag/v0.2.0
+[0.1.0]: https://github.com/lllluolingyu/LingChat/commit/0bc8a75b64b1b84a2510198f1df50fc6331afdba
+[0.0.1]: https://github.com/lllluolingyu/LingChat/commit/a3792951120c99a6b53a3d1676979aa09c5e309f

@@ -81,7 +81,7 @@ class AgyBackend(BackendBase):
                 {
                     "protocolVersion": 1,
                     "clientCapabilities": {},
-                    "clientInfo": {"name": "agentgui", "version": "0.7.2"},
+                    "clientInfo": {"name": "agentgui", "version": "0.7.3"},
                 },
             )
             if info["protocolVersion"] != 1:
