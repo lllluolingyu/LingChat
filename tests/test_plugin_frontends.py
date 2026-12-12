@@ -395,3 +395,35 @@ def test_agentgui_keeps_one_copy_of_a_mid_turn_plugin_notice(tmp_path):
         store.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("background", [False, True])
+async def test_backend_preserves_read_only_command_with_attachments(background):
+    from lingcore.background import BackgroundInput
+    from lingcore.events import Final
+    from lingcore.media import attachment_from_bytes
+
+    from agentgui.backends.base import UserTurn
+    from agentgui.backends.lingcore_backend import LingCoreBackend, ProfileCache
+
+    attachment = attachment_from_bytes(b"notes", name="notes.txt")
+
+    class Agent:
+        commands = CommandCatalog(
+            [Command("today", "Agenda $ARGUMENTS", read_only=True)]
+        )
+
+        async def run(self, incoming):
+            assert incoming.text == "Agenda travel"
+            assert incoming.display_text == "/today travel"
+            assert incoming.attachments == [attachment]
+            assert isinstance(incoming, BackgroundInput) == background
+            assert incoming.read_only
+            yield Final("done")
+
+    backend = LingCoreBackend(SimpleNamespace(), ProfileCache())
+    backend.agent = Agent()
+    backend.sync_history = lambda: None
+    turn = UserTurn("/today travel", [attachment], background)
+    frames = [frame async for frame in backend.run_turn(turn)]
+    assert frames[-1].type == "final"
