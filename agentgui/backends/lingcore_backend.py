@@ -341,7 +341,7 @@ class LingCoreBackend(BackendBase):
             text=incoming.text,
             display_text=incoming.display_text,
             attachments=inp.attachments,
-            read_only=getattr(incoming, "read_only", False),
+            read_only=incoming.read_only,
         )
         self.task = asyncio.current_task()
         self.shell_commands.clear()
