@@ -234,7 +234,7 @@ class LingCoreBackend(BackendBase):
                     self.profile.initial_tool_set()
                     & {
                         "task_list",
-                        "journal_read",
+                        "daily_recall",
                         "memory",
                         "task_update",
                         "schedule",

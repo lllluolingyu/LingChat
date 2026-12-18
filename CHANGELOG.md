@@ -5,6 +5,12 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+### Changed
+
+- AgentGUI's **Ask** mode now uses `daily_recall` to read earlier closed
+  conversations when the LingCore profile enables it at startup. Support
+  for `journal_read` has been removed from this mode.
+
 ## [0.7.3] - 2026-12-12
 
 ### Fixed

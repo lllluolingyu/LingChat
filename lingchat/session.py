@@ -99,7 +99,7 @@ class WebSession:
         self._llm_factory = llm_factory
         # Per-session mutable options never leak into another conversation.
         # Copy only here, before Agent.from_profile injects live non-copyable
-        # skill state and memory summarizers into this dict.
+        # skill state into this dict.
         self._tool_options = copy.deepcopy(profile.tool_options)
         self._store = store
         self._session_id = session_id
