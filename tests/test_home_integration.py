@@ -386,12 +386,15 @@ def test_home_read_clear_and_socket_update(tmp_path, gui):
             catalog=Catalog([entry]),
             store_path=tmp_path / "gui.db",
             auth_token="secret",
+            backend_factory=lambda _, store, cache: LingCoreBackend(
+                store, cache, lambda: FakeLLM([])
+            ),
         )
         sid = app.state.store.create(entry, str(profile.workspace_path())).id
         url = f"/api/sessions/{sid}/home/inbox"
         socket_url = f"/ws?session={sid}&token=secret"
     else:
-        app = create_app(root, auth_token="secret")
+        app = create_app(root, auth_token="secret", llm_factory=lambda: FakeLLM([]))
         url = "/api/home/inbox"
         socket_url = "/ws?token=secret"
     with TestClient(app) as client, client.websocket_connect(socket_url) as ws:
@@ -424,7 +427,9 @@ def test_inbox_core_read_only_api_and_unauthenticated_hello(tmp_path, monkeypatc
     root = initialize_profile("daily", destination=tmp_path / "daily")
     profile = AgentProfile.load(root)
     profile.workspace_path().mkdir(exist_ok=True)
-    with TestClient(create_app(root, require_auth=False)) as client:
+    with TestClient(
+        create_app(root, require_auth=False, llm_factory=lambda: FakeLLM([]))
+    ) as client:
         with client.websocket_connect("/ws") as ws:
             assert ws.receive_json()["home_inbox"] is False
         assert client.get("/api/home/inbox").status_code == 403
@@ -433,7 +438,9 @@ def test_inbox_core_read_only_api_and_unauthenticated_hello(tmp_path, monkeypatc
     monkeypatch.setattr(
         state, "local_inbox", lambda ctx: [{"body": "note", "created": 1}]
     )
-    with TestClient(create_app(root, auth_token="secret")) as client:
+    with TestClient(
+        create_app(root, auth_token="secret", llm_factory=lambda: FakeLLM([]))
+    ) as client:
         url = "/api/home/inbox?token=secret"
         assert client.get(url).json() == {
             "notifications": [{"body": "note", "created": 1}]
