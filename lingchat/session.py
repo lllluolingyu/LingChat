@@ -35,6 +35,7 @@ from lingcore.plugins.commands import CommandCatalog
 from lingcore.sessions import SessionStore
 from lingcore.tools.builtin.shell import allowlist_pattern_for
 
+from lingchat.home import watch_inbox
 from lingchat.live import LiveChannel, pump_background
 from lingchat.protocol import (
     _attachment_payloads,
@@ -473,14 +474,14 @@ class WebSession:
             "events": [],
         }
 
-    def hello(self) -> dict[str, Any]:
+    def hello(self, *, home_inbox: bool) -> dict[str, Any]:
         title = ""
         if self._store is not None and self._session_id is not None:
             meta = self._store.get(self._session_id)
             title = meta.title if meta is not None else ""
         return {
             "type": "hello",
-            "home_inbox": getattr(self.profile, "home", None) is not None,
+            "home_inbox": home_inbox,
             "commands": getattr(self.agent, "commands", CommandCatalog()).metadata(),
             "agent": self.profile.name,
             "model": self.profile.llm.model,
@@ -500,7 +501,9 @@ class WebSession:
             ),
         }
 
-    async def serve(self, ws: WebSocket) -> None:
+    async def serve(
+        self, ws: WebSocket, *, inbox_profile: AgentProfile | None = None
+    ) -> None:
         """Read this viewer's messages; disconnecting leaves the Agent alive."""
         if self._background_task is None:
             self._background_task = asyncio.create_task(
@@ -510,7 +513,9 @@ class WebSession:
             )
         await self.channel.attach(
             ws,
-            self.hello,
+            lambda: self.hello(
+                home_inbox=getattr(inbox_profile, "home", None) is not None
+            ),
             self.history,
             lambda: [
                 p.message
@@ -518,6 +523,10 @@ class WebSession:
                 if p.sent and not p.future.done()
             ],
         )
+        async with watch_inbox(inbox_profile, self.channel):
+            await self._receive(ws)
+
+    async def _receive(self, ws: WebSocket) -> None:
         while not self._closed and self.channel.viewer is ws:
             try:
                 msg = await ws.receive_json()

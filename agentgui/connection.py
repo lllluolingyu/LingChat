@@ -11,6 +11,7 @@ from typing import Any, cast
 
 from fastapi import WebSocket
 from lingcore.background import BackgroundInput
+from lingcore.config import AgentProfile
 from lingcore.media_types import (
     FILE_MAX_BYTES,
     IMAGE_MAX_BYTES,
@@ -18,6 +19,7 @@ from lingcore.media_types import (
     TOTAL_ATTACHMENT_MAX_BYTES,
 )
 
+from lingchat.home import watch_inbox
 from lingchat.live import LiveChannel, pump_background
 
 from .attachments import display_turns, validate_attachments
@@ -238,7 +240,7 @@ class ChatConnection:
                 self.native_responding = False
             self.mark_idle()
 
-    def hello(self) -> dict[str, Any]:
+    def hello(self, *, home_inbox: bool) -> dict[str, Any]:
         return frame(
             "hello",
             session=self.session.id,
@@ -249,8 +251,7 @@ class ChatConnection:
             autonomy=self.session.autonomy,
             title=self.session.title,
             capabilities=self.backend.capabilities.to_wire(),
-            home_inbox=getattr(getattr(self.backend, "profile", None), "home", None)
-            is not None,
+            home_inbox=home_inbox,
             commands=getattr(self.backend, "commands_metadata", lambda: [])(),
             limits={
                 "max_attachments": MAX_ATTACHMENTS,
@@ -477,12 +478,16 @@ class ChatConnection:
             if kind == "user":
                 await self.send(frame("turn_end"))
 
-    async def serve(self, ws: WebSocket) -> None:
+    async def serve(
+        self, ws: WebSocket, *, inbox_profile: AgentProfile | None = None
+    ) -> None:
         if not self.started:
             await self.start()
         await self.channel.attach(
             ws,
-            self.hello,
+            lambda: self.hello(
+                home_inbox=getattr(inbox_profile, "home", None) is not None
+            ),
             self.history,
             lambda: [
                 request.to_wire()
@@ -490,6 +495,10 @@ class ChatConnection:
                 if ident in self.pending and not self.pending[ident].done()
             ],
         )
+        async with watch_inbox(inbox_profile, self.channel):
+            await self._receive(ws)
+
+    async def _receive(self, ws: WebSocket) -> None:
         while not self.closed and self.channel.viewer is ws:
             try:
                 msg = await ws.receive_json()

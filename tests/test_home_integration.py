@@ -373,3 +373,69 @@ def test_spawn_and_wait_through_browser_with_narrow_worker_role(tmp_path, gui):
             assert frame["type"] not in {"approval", "confirm", "error"}
         assert [r["name"] for r in results] == ["spawn_agent", "wait_agent"]
         assert all(r["ok"] for r in results) and "found it" in results[1]["content"]
+
+
+@pytest.mark.parametrize("gui", [False, True])
+def test_home_read_clear_and_socket_update(tmp_path, gui):
+    root = initialize_profile("daily", destination=tmp_path / "daily")
+    profile = AgentProfile.load(root)
+    profile.workspace_path().mkdir(exist_ok=True)
+    if gui:
+        entry = ModelEntry("daily", "Daily", "lingcore", options={"profile": str(root)})
+        app = create_gui(
+            catalog=Catalog([entry]),
+            store_path=tmp_path / "gui.db",
+            auth_token="secret",
+        )
+        sid = app.state.store.create(entry, str(profile.workspace_path())).id
+        url = f"/api/sessions/{sid}/home/inbox"
+        socket_url = f"/ws?session={sid}&token=secret"
+    else:
+        app = create_app(root, auth_token="secret")
+        url = "/api/home/inbox"
+        socket_url = "/ws?token=secret"
+    with TestClient(app) as client, client.websocket_connect(socket_url) as ws:
+        assert ws.receive_json()["type"] == "hello"
+        with database(context(profile)) as db:
+            db.executemany(
+                "INSERT INTO outbox VALUES(?,?,'text',?,0,1)",
+                [
+                    ("one", "local", "New notification"),
+                    ("two", "telegram:11", "External"),
+                ],
+            )
+        assert ws.receive_json() == {"type": "home_inbox", "unread": 1}
+        assert client.post(url, json={"action": "clear"}).status_code == 401
+        url += "?token=secret"
+        page = client.get(url).json()
+        assert len(page["notifications"]) == page["unread"] == 1
+        assert page["notifications"][0]["body"] == "New notification"
+        ident = page["notifications"][0]["id"]
+        updated = client.post(url, json={"action": "read", "id": ident}).json()
+        assert updated["unread"] == 0 and updated["notifications"][0]["read_at"]
+        assert client.post(url, json={"action": "clear"}).json()["notifications"] == []
+        with database(context(profile)) as db:
+            assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 2
+
+
+def test_inbox_core_read_only_api_and_unauthenticated_hello(tmp_path, monkeypatch):
+    from lingcore.home import state
+
+    root = initialize_profile("daily", destination=tmp_path / "daily")
+    profile = AgentProfile.load(root)
+    profile.workspace_path().mkdir(exist_ok=True)
+    with TestClient(create_app(root, require_auth=False)) as client:
+        with client.websocket_connect("/ws") as ws:
+            assert ws.receive_json()["home_inbox"] is False
+        assert client.get("/api/home/inbox").status_code == 403
+    monkeypatch.delattr(state, "inbox_page")
+    monkeypatch.delattr(state, "inbox_status")
+    monkeypatch.setattr(
+        state, "local_inbox", lambda ctx: [{"body": "note", "created": 1}]
+    )
+    with TestClient(create_app(root, auth_token="secret")) as client:
+        url = "/api/home/inbox?token=secret"
+        assert client.get(url).json() == {
+            "notifications": [{"body": "note", "created": 1}]
+        }
+        assert client.post(url, json={"action": "clear"}).status_code == 409

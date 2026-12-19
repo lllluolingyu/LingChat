@@ -12,3 +12,15 @@
 #home-inbox li + li { border-top: 1px solid var(--border); }
 #home-inbox time { display: block; font-size: 0.75rem; }
 #home-inbox output:not(:empty) { display: block; padding-top: 8px; }
+
+#home-inbox summary[data-unread]:not([data-unread=""])::after {
+  content: attr(data-unread);
+  margin-inline-start: 0.6em;
+  border-radius: 1em;
+  padding: 0.1em 0.6em;
+  background: var(--accent, #236b57);
+  color: white;
+}
+#home-inbox .unread time { font-weight: 700; color: var(--accent); }
+#home-inbox .inbox-actions { display: flex; gap: 0.6em; margin-top: 0.5em; }
+#home-inbox .inbox-actions button { font: inherit; padding: 0.25em 0.5em; cursor: pointer; }

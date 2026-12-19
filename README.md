@@ -59,7 +59,11 @@ process already runs home, start LingChat without `--home` to use the shared
 profile alongside it. One process holds the scheduler lock.
 
 **Home inbox** in the sidebar shows the latest 100 delivered local
-notifications and refreshes while open. Open a session held by another end
+notifications for authenticated users. The session socket updates the
+unread count even while the panel is closed. Mark one or all read, clear
+the visible inbox, or use **Follow up** to append a quoted copy to your
+draft for review. These controls require the matching LingCore Daily
+schema 2 release. Open a session held by another end
 and choose **Fork chat** to continue its history in the browser.
 
 In AgentGUI, select **LingCore · Daily** in **New chat**. Its default catalog
@@ -70,7 +74,7 @@ linked chat. The suggested workspace is the home's workspace. Choosing
 another directory changes file tools for that conversation. Scheduled file
 watches and commands still use the home workspace shown at approval.
 
-In **Ask** mode, the LingCore adapter reads the task list and journal and asks
+In **Ask** mode, the LingCore adapter reads the task list and earlier closed sessions and asks
 for each memory, task or schedule change. Worker roles offered by the selected
 profile inherit the GUI's active tool permissions. AgentGUI uses the scheduler
 running in LingChat or `lingcore home serve`.

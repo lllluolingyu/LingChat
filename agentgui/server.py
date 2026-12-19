@@ -30,7 +30,7 @@ from lingcore.sessions import SessionStore
 from pydantic import BaseModel, Field, StrictInt
 
 from lingchat._web import install_browser_assets
-from lingchat.home import inbox
+from lingchat.home import InboxAction, inbox
 
 from .attachments import content_disposition, display_turns
 from .backends.agy_backend import AgyBackend
@@ -258,14 +258,21 @@ def create_app(
             raise HTTPException(422, str(exc)) from None
         return rec.to_wire()
 
-    @app.get("/api/sessions/{sid}/home/inbox", dependencies=[Depends(auth)])
-    def home_inbox(sid: str) -> dict[str, Any]:
+    def home_inbox(sid: str, change: InboxAction | None = None) -> dict[str, Any]:
         if not require_auth:
             raise HTTPException(403, "The home inbox requires authentication")
         rec = get(sid)
         if rec.backend != "lingcore":
             raise HTTPException(404, "This backend has no home inbox")
-        return inbox(profiles.profile(rec.options["profile"]))
+        return inbox(profiles.profile(rec.options["profile"]), change)
+
+    @app.get("/api/sessions/{sid}/home/inbox", dependencies=[Depends(auth)])
+    def get_home_inbox(sid: str) -> dict[str, Any]:
+        return home_inbox(sid)
+
+    @app.post("/api/sessions/{sid}/home/inbox", dependencies=[Depends(auth)])
+    def change_inbox(sid: str, change: InboxAction) -> dict[str, Any]:
+        return home_inbox(sid, change)
 
     @app.get("/api/sessions/{sid}", dependencies=[Depends(auth)])
     async def transcript(sid: str) -> dict[str, Any]:
@@ -428,7 +435,14 @@ def create_app(
                     ws, rec, store, backend_factory(rec, store, profiles)
                 )
                 attached[rec.id] = conn
-            await conn.serve(ws)
+            scoped = (
+                profiles.profile(rec.options["profile"])
+                if require_auth
+                and rec.backend == "lingcore"
+                and "profile" in rec.options
+                else None
+            )
+            await conn.serve(ws, inbox_profile=scoped)
         except SessionBusyError:
             await ws.send_json(
                 {"type": "session_busy", "session": rec.id, "external": True}

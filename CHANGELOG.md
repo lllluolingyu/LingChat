@@ -5,6 +5,13 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+### Added
+
+- LingChat and AgentGUI show unread Home notifications, support marking
+  individual items or all items read, and can clear the inbox or quote a
+  notification in a draft. The interactive controls use LingCore's new
+  inbox API. LingCore 0.7.3 retains the read-only list.
+
 ### Changed
 
 - AgentGUI's **Ask** mode now uses `daily_recall` to read earlier closed

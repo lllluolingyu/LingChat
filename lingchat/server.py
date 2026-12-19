@@ -54,7 +54,7 @@ from lingcore.sessions import is_session_id, new_session_id, open_store
 from pydantic import BaseModel, Field, StrictInt
 
 from lingchat._web import install_browser_assets
-from lingchat.home import inbox
+from lingchat.home import InboxAction, inbox
 from lingchat.protocol import _content_disposition, _replay_events, _stored_to_display
 from lingchat.protocol import _event_to_msg as _event_to_msg
 from lingchat.session import LLMFactory, WebSession
@@ -216,6 +216,12 @@ def create_app(
             raise HTTPException(403, "The home inbox requires authentication")
         return inbox(profile)
 
+    @app.post("/api/home/inbox", dependencies=[Depends(_require_token)])
+    def change_inbox(change: InboxAction) -> dict[str, Any]:
+        if not require_auth:
+            raise HTTPException(403, "The home inbox requires authentication")
+        return inbox(profile, change)
+
     @app.websocket("/ws")
     async def ws_endpoint(
         ws: WebSocket, session: str | None = None, token: str | None = None
@@ -256,7 +262,7 @@ def create_app(
                 )
                 attached[sid] = web_session
             web_session.channel.viewer = ws
-            await web_session.serve(ws)
+            await web_session.serve(ws, inbox_profile=profile if require_auth else None)
         except SessionBusyError:
             await ws.send_json(
                 {"type": "session_busy", "session": sid, "external": True}

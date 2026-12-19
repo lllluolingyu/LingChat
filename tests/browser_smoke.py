@@ -169,9 +169,14 @@ async def check(browser, gui):
         elif path.endswith("/home/inbox"):
             await route.fulfill(
                 json={
+                    "unread": 1,
                     "notifications": [
-                        {"created": 1765000000, "body": "Train at <b>10:00</b>"}
-                    ]
+                        {
+                            "created": 1765000000,
+                            "body": "Train at <b>10:00</b>",
+                            "id": "test",
+                        }
+                    ],
                 }
             )
         elif path == "/api/home/sessions":
@@ -250,6 +255,11 @@ async def check(browser, gui):
         "document.querySelector('#home-inbox li')?.textContent.includes('Train at <b>10:00</b>')",
     )
     assert await page.locator("#home-inbox b").count() == 0
+    assert await page.locator("#home-inbox summary").get_attribute("data-unread") == "1"
+    await page.locator("#input").fill("my draft")
+    await page.locator("#home-inbox li button").last.click()
+    draft = await page.locator("#input").input_value()
+    assert "my draft" in draft and "Train at <b>10:00</b>" in draft
     await page.locator("#home-inbox summary").click()
     await page.locator("#input").fill("/plan")
     await page.locator("#input").press("Enter")

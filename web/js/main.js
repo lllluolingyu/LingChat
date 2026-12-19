@@ -152,6 +152,9 @@ const commands = createCommandMenu({
 
 function handle(msg) {
   switch (msg.type) {
+    case "home_inbox":
+      selectInbox.update(msg.unread);
+      break;
     case "monitor":
       transcriptSyncGeneration++;
       transcriptSyncing = false;
