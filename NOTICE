@@ -1,0 +1,13 @@
+LingChat
+Copyright (c) 2026 LingChat contributors
+
+The project as a whole is distributed under MITNC-1.0. See LICENSE.
+Earlier versions were distributed under the Apache License, Version 2.0.
+Rights already granted under that license remain in effect. The Apache-2.0
+notices in AgentGUI and its tests identify material adapted from LingChat.
+That material and other contributions incorporated under Apache-2.0 retain
+their original terms where no new grant applies. See LICENSES/Apache-2.0.txt.
+
+Inter, JetBrains Mono and Source Serif 4 are distributed under the SIL
+Open Font License 1.1. Their copyright and license notices accompany the
+fonts in web/fonts/ and agentgui/web/fonts/.

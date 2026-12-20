@@ -1,5 +1,6 @@
 {
   "name": "lingchat-frontend-tests",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
   "scripts": {
