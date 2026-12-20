@@ -210,7 +210,9 @@ UIs share the accounting and rendering (`lingchat/shared/usage.js`,
 
 ## Install and run
 
-This checkout requires Python 3.11 or newer and LingCore 0.7.3 or later in the 0.7 series
+Use LingCore 0.7.4 with LingChat 0.7.4 for inbox actions and the macOS
+Superagent store fix. This checkout supports Python 3.11 or newer and
+LingCore 0.7.3 or later in the 0.7 series
 (`lingcore>=0.7.3,<0.8.0`). A packaged installation resolves the compatible core
 automatically:
 
