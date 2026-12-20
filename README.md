@@ -79,6 +79,22 @@ for each memory, task or schedule change. Worker roles offered by the selected
 profile inherit the GUI's active tool permissions. AgentGUI uses the scheduler
 running in LingChat or `lingcore home serve`.
 
+## Mobile remote for iOS and Android
+
+The [Expo app and pairing guide](mobile/README.md) cover Today, chat,
+reminders and the Home inbox. Remote access is off by default. On the same
+Wi-Fi or Tailscale network, add `--mobile-wifi 192.168.1.20` using the
+computer's private IPv4 address. This starts a separate encrypted mobile
+listener on port 8765. For a private HTTPS proxy, use `--mobile-origin`
+and forward only `/api/mobile/v1/*`.
+
+**Away from home** you can [run the built-in relay on a public VPS](docs/relay.md)
+with a public IPv4 address or a domain. The phone and computer both connect
+outbound. Use `--mobile-relay` with `--relay-key-file` on the computer.
+Keep the desktop listener on loopback. In the local
+browser, choose **Devices → Pair a phone**, then compare the six digits
+before approving. Each phone has its own revocable connection.
+
 ## Multi-backend AgentGUI
 
 This repository also contains `agentgui`, a local GUI for Claude Code, Codex,
@@ -218,7 +234,8 @@ uv run lingchat -p ../profiles/daily      # serve a profile (choose it explicitl
 `-p/--profile` is **required**: the profile decides what the served agent can
 do — serving `../profiles/coding` means serving an agent with shell access, so
 that is an explicit choice rather than a default. Other flags:
-`-w/--workspace <dir>`, `--host`, `--port`, `--allow-remote`.
+`-w/--workspace <dir>`, `--host`, `--port`, `--allow-remote`, `--mobile-wifi`, `--mobile-origin`,
+`--mobile-relay`, `--relay-key-file`.
 Without `-w` the agent works in the profile's own `workspace/` directory
 (auto-created) — pass `-w /path/to/project` to point it at real files.
 IPv6 literals are passed raw to `--host` (for example `::1`); the printed
@@ -359,12 +376,20 @@ session, are never shared with another conversation, and are not persisted
 across backend restarts. Commands containing shell
 control syntax cannot be added to the allowlist.
 
-Every protected `/api` request and WebSocket handshake is authenticated with
+The desktop browser authenticates protected API requests and WebSocket handshakes with
 the per-launch token printed at startup (`?token=...` on the initial URL and
 WebSocket, `X-LingChat-Token` on REST calls). The page stores the token in
 `sessionStorage` and immediately scrubs it from the address bar, so reloads keep
 working without the token lingering in history. WebSocket handshakes from a
 browser must also match the server's full origin (scheme and authority).
+
+When mobile access is enabled, device management requires the local
+browser's launch token in a header. The [mobile API](mobile/README.md)
+uses separate, revocable credentials inside a Noise channel or over HTTPS and WSS.
+In [relay mode](docs/relay.md), the phone pins the computer's public key
+and encrypts requests end to end. The relay handles routing and can see
+connection metadata. Pair only trusted
+phones with a profile whose history and tools you want to share.
 
 ## Protocol
 
@@ -440,3 +465,10 @@ A separate compatibility job builds the exact minimum LingCore release
 tag from package metadata, then installs both wheels in a fresh environment
 without source overrides. This checks released APIs independently of changes
 on LingCore `main`.
+
+## License
+
+LingChat, AgentGUI and LingChat Mobile use the
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). It permits commercial use
+and excludes Anthropic and the other parties defined in Section 2.
+See [NOTICE](NOTICE) for prior licensing terms and the bundled font licenses.

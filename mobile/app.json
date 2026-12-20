@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "LingChat",
+    "slug": "lingchat-mobile",
+    "version": "0.1.0",
+    "platforms": ["ios", "android"],
+    "orientation": "default",
+    "ios": {
+      "bundleIdentifier": "com.lingchat.mobile",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Connect to the LingChat server you pair with this phone."
+      }
+    },
+    "android": {
+      "package": "com.lingchat.mobile",
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Scan a one-time pairing code from your LingChat computer.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
+      ["expo-secure-store", { "faceIDPermission": false }]
+    ]
+  }
+}

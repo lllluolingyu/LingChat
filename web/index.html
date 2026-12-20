@@ -44,6 +44,10 @@
     <nav id="session-list" aria-label="Stored sessions"></nav>
 
     <div class="sidebar-foot">
+      <button id="devices-open" class="theme-toggle" type="button" hidden>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3.5" y="1" width="9" height="14" rx="2"/><path d="M6.5 12.5h3"/></svg>
+        Devices
+      </button>
       <button id="theme-toggle" class="theme-toggle" title="Toggle theme">
         <svg class="theme-icon-dark" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M13.4 9.6A5.6 5.6 0 0 1 6.4 2.6a5.6 5.6 0 1 0 7 7z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
@@ -138,6 +142,51 @@
     </div>
   </dialog>
 
+  <dialog id="devices" class="modal" aria-labelledby="devices-title">
+    <section class="modal-card">
+      <header><h2 id="devices-title">Paired devices</h2>
+        <button type="button" id="devices-close" class="btn" autofocus>Close</button>
+      </header>
+      <p id="device-profile"></p>
+      <div id="device-list"></div>
+      <p id="pair-status" role="status"></p>
+      <section id="device-setup" hidden>
+        <p><strong>Mobile access is off.</strong> Use Wi-Fi, Tailscale or a self-hosted relay.</p>
+        <ol>
+          <li>Find this computer’s Wi-Fi or Tailscale IPv4 address. In Expo Go on Wi-Fi, it’s the address before the port in the Expo project URL.</li>
+          <li>Restart LingChat with this extra option, replacing the example IP with this computer’s address.
+            <code>--mobile-wifi 192.168.1.20</code>
+          </li>
+          <li>Open the new local URL printed in the terminal. Choose <strong>Devices → Pair a phone</strong> to show the QR code.</li>
+        </ol>
+        <details><summary>Connect from anywhere with your own relay</summary>
+          <p>Follow the relay guide in <samp>docs/relay.md</samp> to set up the public server. On this computer, use these options instead of Wi-Fi, with your own address and key file.</p>
+          <code>--mobile-relay wss://relay.example.net --relay-key-file ~/.config/lingchat/relay.key</code>
+        </details>
+        <details><summary>Already using a private HTTPS proxy?</summary>
+          <p>Forward only <samp>/api/mobile/v1/*</samp> to LingChat on localhost. Use this option instead, with your own address.</p>
+          <code>--mobile-origin https://chat.example.net</code>
+        </details>
+      </section>
+      <div id="device-invite" hidden>
+        <img id="device-qr" alt="One-time LingChat pairing QR code" />
+        <details id="device-manual"><summary>Pair without a camera</summary>
+          <p>Paste this invitation directly into LingChat Mobile. Keep it private.</p>
+          <textarea id="device-payload" aria-label="One-time invitation" rows="4" readonly></textarea>
+        </details>
+      </div>
+      <div id="device-match" hidden>
+        <output id="device-code"></output>
+        <p>Compare all six digits with your phone. Only approve if they match. This device can read your chat history and use this profile’s tools for 90 days.</p>
+        <details><summary>Workspace and available tools</summary><p id="device-access"></p></details>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="device-deny" hidden>Cancel</button>
+        <button type="button" class="btn btn-primary" id="device-approve" hidden>Codes match · Approve</button>
+        <button type="button" class="btn btn-primary" id="device-start" hidden>Pair a phone</button>
+      </div>
+    </section>
+  </dialog>
   <script type="module" src="/js/main.js"></script>
 </body>
 </html>

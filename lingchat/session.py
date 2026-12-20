@@ -535,7 +535,7 @@ class WebSession:
                     {"type": "error", "message": "invalid protocol message"}
                 )
                 continue
-            if self.channel.viewer is not ws:
+            if self.channel.viewer is not ws or getattr(ws.state, "revoked", False):
                 break
             if not isinstance(msg, dict):
                 await self._safe_send(
@@ -543,6 +543,21 @@ class WebSession:
                 )
                 continue
             kind = msg.get("type")
+            if getattr(ws.state, "mobile", False) and (
+                kind not in ("user", "stop", "confirm_response")
+                or (
+                    kind == "confirm_response"
+                    and (
+                        not isinstance(msg.get("id"), str)
+                        or not msg["id"]
+                        or msg.get("scope", "once") != "once"
+                    )
+                )
+            ):
+                await self._safe_send(
+                    {"type": "error", "message": "Unsupported mobile action"}
+                )
+                continue
             if kind == "user":
                 text = str(msg.get("text", ""))
                 try:

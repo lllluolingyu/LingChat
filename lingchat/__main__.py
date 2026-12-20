@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import sys
 from contextlib import ExitStack
+from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI
@@ -72,7 +73,31 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--telegram-config", help="Telegram polling configuration for --home"
     )
+    mobile = parser.add_mutually_exclusive_group()
+    mobile.add_argument(
+        "--mobile-origin",
+        metavar="HTTPS_ORIGIN",
+        help="Enable device pairing behind a trusted private HTTPS proxy (loopback listener only).",
+    )
+    mobile.add_argument(
+        "--mobile-wifi",
+        metavar="PRIVATE_IP[:PORT]",
+        help="Pair over encrypted local Wi-Fi or Tailscale on a private IPv4 address (default port 8765).",
+    )
+    mobile.add_argument(
+        "--mobile-relay",
+        metavar="WSS_ORIGIN",
+        help="Connect outbound to your LingChat relay (wss://host[:port]).",
+    )
+    parser.add_argument(
+        "--relay-key-file",
+        type=Path,
+        metavar="FILE",
+        help="Private host registration key generated with lingchat-relay --init-key.",
+    )
     args = parser.parse_args(argv)
+    if (args.mobile_relay is None) != (args.relay_key_file is None):
+        parser.error("--mobile-relay and --relay-key-file must be used together")
     if (args.lark_config or args.telegram_config) and not args.home:
         parser.error("channel configuration requires --home")
     return args
@@ -80,6 +105,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if (
+        args.mobile_origin is not None
+        or args.mobile_wifi is not None
+        or args.mobile_relay is not None
+    ) and args.host not in _LOOPBACK_HOSTS:
+        print(
+            "error: mobile pairing requires a loopback desktop listener",
+            file=sys.stderr,
+        )
+        return 2
     if args.host not in _LOOPBACK_HOSTS and not args.allow_remote:
         # Refuse (don't just warn) before any state is touched: exposing the
         # port exposes the agent, and that must be an explicit operator choice.
@@ -106,7 +141,15 @@ def main(argv: list[str] | None = None) -> int:
                         source, lark=args.lark_config, telegram=args.telegram_config
                     )
                 )
-            app = create_app(source, workspace=args.workspace, home_service=service)
+            app = create_app(
+                source,
+                workspace=args.workspace,
+                home_service=service,
+                mobile_origin=args.mobile_origin,
+                mobile_wifi=args.mobile_wifi,
+                mobile_relay=args.mobile_relay,
+                relay_key_file=args.relay_key_file,
+            )
             _announce(app, args)
             uvicorn.run(
                 app, host=args.host, port=args.port, ws_max_size=64 * 1024 * 1024
@@ -145,6 +188,18 @@ def _announce(app: FastAPI, args: argparse.Namespace) -> None:
     if token:
         url = f"{url}?token={token}"
     print(f"LingChat: open {url}")
+    if args.mobile_origin:
+        print(
+            "  Pair a phone from Devices in the local browser. Keep the mobile HTTPS proxy private."
+        )
+    if args.mobile_relay:
+        print(
+            "  Connecting to the mobile relay. Open Devices on this computer for status and pairing."
+        )
+    if args.mobile_wifi:
+        print(
+            "  Encrypted private network. Open Devices → Pair a phone on this computer."
+        )
     print("  (the token authenticates the browser — keep this URL private)")
 
 

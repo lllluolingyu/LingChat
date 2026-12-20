@@ -1,0 +1,36 @@
+{
+  "name": "lingchat-mobile",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "private": true,
+  "version": "0.1.0",
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start",
+    "ios": "expo start --ios",
+    "android": "expo start --android",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "entities": "^4.5.0",
+    "expo": "~58.1.4",
+    "expo-camera": "~58.0.15",
+    "expo-crypto": "~58.0.9",
+    "expo-secure-store": "~58.0.4",
+    "expo-status-bar": "~58.0.6",
+    "lucide-react-native": "^1.94.0",
+    "marked": "^18.4.2",
+    "noise-handshake": "^4.2.1",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-svg": "^15.16.0",
+    "sodium-javascript": "^0.8.0"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "prettier": "^3.6.2",
+    "typescript": "~6.0.3"
+  }
+}

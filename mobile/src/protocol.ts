@@ -1,0 +1,278 @@
+// Pure wire handling shared with the Node contract tests. Never put credentials in URLs.
+export type Link = { origin: string; token: string };
+export type Invite = { origin: string; ticket: string };
+export type Claim = {
+  profile: string;
+  poll: string;
+  code: string;
+  expires_in: number;
+};
+export type Me = {
+  id: string;
+  profile: string;
+  expires: number;
+  today: boolean;
+  inbox: boolean;
+};
+export type Session = { id: string; title: string; message_count: number };
+export type Notice = {
+  id: string;
+  body: string;
+  created: number;
+  read_at: number | null;
+};
+export type Inbox = { notifications: Notice[]; unread?: number };
+export type Agenda = {
+  date: string;
+  timezone: string;
+  as_of: string;
+  incomplete: string[];
+  calendar?: {
+    events?: {
+      title: string;
+      start: string;
+      end: string;
+      timing: string;
+      conflict: boolean | null;
+    }[];
+  };
+  reminders?: { items?: { at: string; label: string; state: string }[] };
+  tasks?: Record<string, { tasks: { title: string; id: number }[] }>;
+  home?: { service?: string };
+};
+export const api = '/api/mobile/v1';
+const key = /^[A-Za-z0-9_-]{43}$/;
+export function isOrigin(s: unknown): s is string {
+  if (typeof s !== 'string' || s.length > 300) return false;
+  const match = /^https:\/\/(\[[a-f0-9:]+\]|[a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?$/.exec(s);
+  if (!match || (match[2] && (+match[2] > 65535 || match[2] === '443'))) return false;
+  return match[1].startsWith('[')
+    ? match[1].includes(':')
+    : match[1].split('.').every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part));
+}
+// Direct and relay invitations pin the computer's public key. Keep credentials
+// inside the encrypted channel and out of the WebSocket upgrade.
+export function wifiTarget(value: unknown) {
+  if (typeof value !== 'string' || value.length > 160) return null;
+  const match = /^lingchat-wifi:\/\/(\d+\.\d+\.\d+\.\d+):([1-9]\d{3,4})\/([0-9a-f]{64})$/.exec(
+    value,
+  );
+  if (!match || +match[2] < 1024 || +match[2] > 65535) return null;
+  const parts = match[1].split('.');
+  if (parts.some((p) => +p > 255 || String(+p) !== p)) return null;
+  const [a, b] = parts.map(Number);
+  if (!(
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127)
+  ))
+    return null;
+  return { address: match[1] + ':' + match[2], pin: match[3] };
+}
+export function relayTarget(value: unknown) {
+  if (typeof value !== 'string' || value.length > 460) return null;
+  const match = /^lingchat-relay:\/\/([^/]+)\/([a-zA-Z0-9_-]{43})\/([0-9a-f]{64})$/.exec(value);
+  if (!match || !isOrigin('https://' + match[1])) return null;
+  return { address: match[1], route: match[2], pin: match[3] };
+}
+export function channelTarget(origin: unknown) {
+  return wifiTarget(origin) ?? relayTarget(origin);
+}
+export function serverLabel(origin: string) {
+  const relay = relayTarget(origin);
+  if (relay) return 'Relay · ' + relay.address;
+  const wifi = wifiTarget(origin);
+  return wifi ? 'Private network · ' + wifi.address : origin;
+}
+export function invitation(text: string): Invite {
+  let data;
+  try {
+    // iOS can substitute typographic quotes during manual entry.
+    data = text.length < 1024 && JSON.parse(text.replace(/[“”]/g, '"'));
+  } catch {}
+  if (
+    !(
+      (data?.type === 'lingchat-pair-v1' && isOrigin(data.origin)) ||
+      (data?.type === 'lingchat-pair-wifi-v1' && wifiTarget(data.origin)) ||
+      (data?.type === 'lingchat-pair-relay-v1' && relayTarget(data.origin))
+    ) ||
+    typeof data.ticket !== 'string' ||
+    !key.test(data.ticket)
+  )
+    throw new Error('Scan a LingChat pairing code or paste the entire invitation.');
+  return { origin: data.origin, ticket: data.ticket };
+}
+export function validLink(value: unknown): value is Link {
+  const v = value as Partial<Link> | null;
+  return (
+    !!v &&
+    (isOrigin(v.origin) || !!channelTarget(v.origin)) &&
+    typeof v.token === 'string' &&
+    key.test(v.token)
+  );
+}
+export function socketOptions(link: Link, id: string | null) {
+  if (!validLink(link) || !isOrigin(link.origin) || (id !== null && !/^[0-9a-f]{32}$/.test(id)))
+    throw new Error('Invalid connection.');
+  return {
+    url: link.origin.replace('https:', 'wss:') + api + '/ws' + (id ? '?session=' + id : ''),
+    headers: { Authorization: 'Bearer ' + link.token, origin: link.origin },
+  };
+}
+export type Row = { role: 'assistant' | 'user' | 'note'; text: string };
+export type Approval = {
+  id: string;
+  command: string;
+  runner?: string;
+  kind: string;
+};
+export type Frame = {
+  type: string;
+  text?: string;
+  session?: string;
+  running?: boolean;
+  history?: { messages: Row[] };
+  replay?: Frame[];
+  approvals?: Approval[];
+  message?: string;
+  id?: string;
+  command?: string;
+  name?: string;
+  kind?: string;
+  runner?: string;
+  ok?: boolean;
+  partial_content?: string;
+};
+export type Chat = {
+  rows: Row[];
+  partial: string;
+  running: boolean;
+  tool: string;
+  approvals: Approval[];
+};
+export const empty: Chat = {
+  rows: [],
+  partial: '',
+  running: false,
+  tool: '',
+  approvals: [],
+};
+function history(f: Frame): Chat {
+  const rows: Row[] = [];
+  for (const row of f.history?.messages ?? []) {
+    if (row.role === 'user' || row.role === 'assistant') {
+      if (row.text || row.role === 'user')
+        rows.push({ role: row.role, text: row.text || 'Attachment' });
+    }
+  }
+  return { ...empty, rows, running: !!f.running };
+}
+export function reduce(chat: Chat, f: Frame): Chat {
+  const append = (role: Row['role'], text: string): Chat => ({
+    ...chat,
+    rows: [...chat.rows, { role, text }],
+  });
+  switch (f.type) {
+    case 'hello':
+      return {
+        ...(f.replay ?? []).reduce(reduce, history(f)),
+        approvals: f.approvals ?? [],
+      };
+    case 'monitor':
+      return { ...history(f), running: true };
+    case 'sent':
+      return { ...append('user', f.text!), running: true };
+    case 'text':
+      return { ...chat, partial: chat.partial + (f.text ?? ''), tool: '' };
+    case 'stream_retry':
+      return { ...chat, partial: '' };
+    case 'tool_call':
+      return { ...chat, tool: f.name ?? '' };
+    case 'tool_result':
+      return { ...chat, tool: '' };
+    case 'final': {
+      const text = f.text || chat.partial;
+      return {
+        ...(text ? append('assistant', text) : chat),
+        partial: '',
+        tool: '',
+      };
+    }
+    case 'confirm':
+      if (!f.id || !f.command || chat.approvals.some((a) => a.id === f.id)) return chat;
+      return {
+        ...chat,
+        approvals: [
+          ...chat.approvals,
+          {
+            id: f.id,
+            command: f.command,
+            runner: f.runner,
+            kind: f.kind ?? 'action',
+          },
+        ],
+      };
+    case 'answered':
+      return {
+        ...chat,
+        approvals: chat.approvals.filter((a) => a.id !== f.id),
+      };
+    case 'cancelled':
+      return {
+        ...append('note', 'Stopped'),
+        partial: '',
+        approvals: [],
+        tool: '',
+      };
+    case 'error':
+      return {
+        ...append('note', f.message || 'Could not complete this request.'),
+        partial: '',
+      };
+    case 'turn_end':
+      return { ...chat, running: false, partial: '', tool: '', approvals: [] };
+    default:
+      return chat;
+  }
+}
+
+export function timeline(data: Agenda) {
+  const events = (data.calendar?.events ?? []).map((e) => ({
+    title: e.title,
+    time: e.timing === 'all_day' ? 'All day' : e.start.slice(11, 16),
+    detail:
+      e.timing === 'unknown'
+        ? 'Time unverified'
+        : e.conflict
+          ? 'Overlap'
+          : e.end.includes('T')
+            ? 'Until ' + e.end.slice(11, 16)
+            : '',
+    elapsed: e.timing === 'elapsed',
+    next: e.timing === 'upcoming',
+    startsAt: Date.parse(e.start),
+    kind: 'event' as const,
+  }));
+  const reminders = (data.reminders?.items ?? []).map((r) => ({
+    title: r.label,
+    time: r.at.slice(11, 16),
+    detail: r.state === 'pending' ? 'Pending' : 'Reminder',
+    elapsed: false,
+    next: false,
+    startsAt: Date.parse(r.at),
+    kind: 'reminder' as const,
+  }));
+  return [...events, ...reminders].sort((a, b) =>
+    (a.time === 'All day' ? '' : a.time).localeCompare(b.time === 'All day' ? '' : b.time),
+  );
+}
+
+// A draft still needs to be sent and approved. Leave the time open if
+// a ten-minute warning would already be in the past.
+export function eventReminder(event: ReturnType<typeof timeline>[number], now: number) {
+  const label = JSON.stringify(event.title) + ' at ' + event.time + ' today';
+  return event.startsAt - now > 10 * 60_000
+    ? 'Remind me 10 minutes before ' + label + '.'
+    : 'Remind me about ' + label + ' at ';
+}

@@ -1,0 +1,8 @@
+[Unit]
+Description=Renew the LingChat relay TLS certificate
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/lingchat-certbot/bin/certbot renew --quiet --cert-name lingchat-relay --deploy-hook "/usr/bin/systemctl reload nginx"

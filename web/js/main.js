@@ -1,4 +1,5 @@
 import { installSuperagentPanel, renderRunProgress } from "./superagent.js";
+import { installDevices } from "./devices.js";
 // LingChat browser client — composition root.
 //
 // Wires the modules together and owns what's left: the protocol dispatch
@@ -63,6 +64,7 @@ import {
 } from "./thread.js";
 
 const $ = (id) => document.getElementById(id);
+const configureDevices = installDevices(api);
 const selectInbox = createHomeInbox(api, () => "No local notifications yet.", () => "Could not load notifications.");
 
 const formEl = $("composer");
@@ -514,7 +516,7 @@ initConnection({
 
 syncThemeLabel();
 connect();
-refreshSessions();
+refreshSessions().then(configureDevices);
 focusInput();
 
 installSuperagentPanel(api);

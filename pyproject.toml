@@ -3,12 +3,12 @@ name = "lingchat"
 version = "0.7.3"
 description = "Web UI front-end for LingCore agents"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE", "NOTICE", "LICENSES/Apache-2.0.txt"]
 requires-python = ">=3.11"
 keywords = ["ai", "agents", "chat", "fastapi", "lingcore"]
 classifiers = [
     "Development Status :: 3 - Alpha",
-    "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -20,6 +20,10 @@ dependencies = [
     "lingcore>=0.7.3,<0.8.0",
     "fastapi==0.139.2",
     "uvicorn[standard]==0.51.0",
+    "segno==1.6.6",
+    "noiseprotocol==0.3.1",
+    "cryptography>=42",
+    "websockets>=15,<17",
 ]
 
 [project.optional-dependencies]
@@ -27,6 +31,7 @@ claude = ["claude-agent-sdk==0.2.159"]
 
 [project.scripts]
 lingchat = "lingchat.__main__:main"
+lingchat-relay = "lingchat.relay:main"
 agentgui = "agentgui.__main__:main"
 
 [project.urls]
@@ -37,6 +42,16 @@ Issues = "https://github.com/lllluolingyu/LingChat/issues"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+# Hatch does not apply mobile/.gitignore when building a source archive.
+# Keep mobile source and its license, but omit local dependencies and builds.
+[tool.hatch.build.targets.sdist]
+exclude = [
+    "/mobile/node_modules", "/mobile/dist", "/mobile/.expo",
+    "/mobile/android", "/mobile/ios", "/mobile/**/.env*",
+    "/mobile/**/*.tsbuildinfo", "/mobile/**/*.jks", "/mobile/**/*.p8",
+    "/mobile/**/*.p12", "/mobile/**/*.mobileprovision",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["lingchat", "agentgui"]

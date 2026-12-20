@@ -1,0 +1,190 @@
+"""Mobile-only transport. Only the loopback browser can issue or manage grants."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any, Literal, Never
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSocket
+from lingcore.agent import Agent
+from lingcore.config import AgentProfile
+from lingcore.message import Message, ToolCall
+from pydantic import BaseModel, ConfigDict, Field
+
+from lingchat.devices import Device, Devices, bearer
+from lingchat.home import InboxAction, inbox
+
+API = "/api/mobile/v1"
+
+
+class _NoModel:
+    """Agenda reads use LingCore tools without creating a provider client."""
+
+    def stream(
+        self, messages: list[Message], tools: list[dict[str, Any]] | None = None
+    ) -> Never:
+        raise RuntimeError("Agenda reads cannot invoke a model")
+
+
+class Claim(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Literal["iPhone", "iPad", "Android"]
+
+
+class Approval(BaseModel):
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+def install_mobile(
+    app: FastAPI,
+    devices: Devices,
+    profile: AgentProfile,
+    launch_token: str,
+    serve: Callable[[WebSocket, str | None], Awaitable[None]],
+    sessions: Callable[[], Awaitable[dict[str, Any]]],
+    fork: Callable[[str], Awaitable[dict[str, Any]]],
+) -> None:
+    async def owner(request: Request) -> None:
+        # A separate loopback authority keeps the launch token and pairing
+        # controls off the proxied mobile surface. Never accept query tokens.
+        supplied = request.headers.get("x-lingchat-token", "")
+        if (
+            request.url.hostname not in {"localhost", "127.0.0.1", "::1"}
+            or not request.client
+            or request.client.host not in {"127.0.0.1", "::1"}
+            or not secrets.compare_digest(supplied.encode(), launch_token.encode())
+        ):
+            raise HTTPException(403, "Open the local LingChat URL on the host")
+
+    admin = APIRouter(prefix="/api/devices", dependencies=[Depends(owner)])
+
+    @admin.get("")
+    async def status() -> dict[str, Any]:
+        return devices.status()
+
+    @admin.post("/invite")
+    async def invite() -> dict[str, Any]:
+        return devices.start()
+
+    @admin.post("/invite/{ident}/approve")
+    async def approve(ident: str, body: Approval) -> None:
+        devices.decide(ident, body.code)
+
+    @admin.delete("/invite/{ident}")
+    async def cancel(ident: str) -> None:
+        devices.decide(ident, None)
+
+    @admin.delete("/{ident}")
+    async def revoke(ident: str) -> None:
+        await devices.revoke(ident)
+
+    app.include_router(admin)
+
+    async def secure(request: Request) -> None:
+        if not devices.transport(request):
+            raise HTTPException(403, "Use the configured HTTPS origin")
+
+    async def paired(request: Request) -> Device:
+        return devices.authenticate(request)
+
+    mobile = APIRouter(prefix=API)
+
+    @mobile.post("/claim", dependencies=[Depends(secure)])
+    async def claim(request: Request, body: Claim) -> dict[str, Any]:
+        return devices.claim(bearer(request), body.name)
+
+    @mobile.delete("/claim", dependencies=[Depends(secure)])
+    async def withdraw(request: Request) -> None:
+        devices.withdraw(bearer(request))
+
+    @mobile.post("/exchange", dependencies=[Depends(secure)])
+    async def exchange(request: Request) -> dict[str, Any]:
+        return devices.exchange(bearer(request))
+
+    @mobile.get("/me")
+    async def me(device: Device = Depends(paired)) -> dict[str, Any]:
+        return {
+            "profile": profile.name,
+            "id": device.id,
+            "expires": device.expires,
+            "inbox": bool(getattr(profile, "home", None)),
+            "today": "agenda_read" in profile.initial_tool_set(),
+        }
+
+    @mobile.delete("/me")
+    async def unpair(device: Device = Depends(paired)) -> None:
+        await devices.revoke(device.id)
+
+    @mobile.get("/sessions", dependencies=[Depends(paired)])
+    async def list_sessions() -> dict[str, Any]:
+        return await sessions()
+
+    @mobile.post("/sessions/{sid}/fork", dependencies=[Depends(paired)])
+    async def fork_session(sid: str) -> dict[str, Any]:
+        return await fork(sid)
+
+    @mobile.get("/inbox", dependencies=[Depends(paired)])
+    def notifications() -> dict[str, Any]:
+        return inbox(profile)
+
+    @mobile.post("/inbox", dependencies=[Depends(paired)])
+    def mark(change: InboxAction) -> dict[str, Any]:
+        if change.action != "read":
+            raise HTTPException(403, "Only individual acknowledgements are supported")
+        return inbox(profile, change)
+
+    @mobile.get("/today", dependencies=[Depends(paired)])
+    async def today() -> dict[str, Any]:
+        if "agenda_read" not in profile.initial_tool_set():
+            raise HTTPException(404, "Agenda unavailable for this profile")
+        # Use the same authorization and plugin dispatch as /today. No
+        # conversation, model turn, or direct database reads from the client.
+        offline = _NoModel()
+        async with Agent.from_profile(
+            profile, llm=offline, vision_llm=offline, rewrite_llm=offline
+        ) as agent:
+            (result,) = await agent._dispatch(
+                [ToolCall(id="mobile-agenda", name="agenda_read", arguments={})]
+            )
+        if not result.ok:
+            raise HTTPException(409, "Could not read this agenda")
+        data = json.loads(result.content)
+        return {
+            key: data[key]
+            for key in (
+                "date",
+                "timezone",
+                "as_of",
+                "calendar",
+                "tasks",
+                "reminders",
+                "incomplete",
+                "home",
+            )
+            if key in data
+        }
+
+    @mobile.websocket("/ws")
+    async def connect(ws: WebSocket, session: str | None = None) -> None:
+        try:
+            device = devices.authenticate(ws)
+        except HTTPException:
+            await ws.close(code=4401)
+            return
+        ws.state.mobile = True
+        devices.sockets[ws] = device.id
+        try:
+            async with asyncio.timeout(max(0, device.expires - time.time())):
+                await serve(ws, session)
+        except TimeoutError:
+            await ws.close(code=4401)
+        finally:
+            devices.sockets.pop(ws, None)
+
+    # Both encrypted transports dispatch exclusively to mobile routes.
+    target = devices.channel.app if devices.channel else app
+    target.include_router(mobile)

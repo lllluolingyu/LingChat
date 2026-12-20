@@ -1,10 +1,10 @@
 """LingChat WebSocket bridge — drive a LingCore agent from a browser.
 
 LingChat lives *outside* the ``lingcore`` package on purpose: the core stays
-frontend-agnostic (CLAUDE.md invariant 3). This module is a thin adapter that
-implements the same contract the CLI does — stream ``AgentEvent``s out, and
-answer the agent's ``confirm`` callback — but over a WebSocket instead of a
-terminal.
+frontend-agnostic (invariant 3 in LingCore's AGENTS.md). This module is a
+thin adapter that implements the same contract the CLI does — stream
+``AgentEvent``s out, and answer the agent's ``confirm`` callback — but over a
+WebSocket instead of a terminal.
 
 The one subtlety is the confirmation round-trip. While ``agent.run`` is
 streaming, a tool (e.g. ``run_shell``) may call ``ctx.confirm`` and block until
@@ -33,7 +33,7 @@ import secrets
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from fastapi import (
@@ -54,11 +54,15 @@ from lingcore.sessions import is_session_id, new_session_id, open_store
 from pydantic import BaseModel, Field, StrictInt
 
 from lingchat._web import install_browser_assets
+from lingchat.devices import Devices
 from lingchat.home import InboxAction, inbox
 from lingchat.protocol import _content_disposition, _replay_events, _stored_to_display
 from lingchat.protocol import _event_to_msg as _event_to_msg
 from lingchat.session import LLMFactory, WebSession
 from lingchat.session import shell_runner_label as shell_runner_label
+
+if TYPE_CHECKING:
+    from lingchat.encrypted import EncryptedMobile
 
 
 def _find_web_dir() -> Path:
@@ -94,6 +98,11 @@ def create_app(
     lark_config: str | None = None,
     telegram_config: str | None = None,
     home_service: AbstractAsyncContextManager[None] | None = None,
+    mobile_origin: str | None = None,
+    mobile_wifi: str | None = None,
+    mobile_relay: str | None = None,
+    relay_key_file: Path | None = None,
+    device_directory: Path | None = None,
 ) -> FastAPI:
     """Build the FastAPI app for a given profile.
 
@@ -105,11 +114,13 @@ def create_app(
 
     Authentication boundary (the agent can run shell — treat the port as
     remote code execution): when ``require_auth`` is true (the default) every
-    ``/ws`` and ``/api`` request must present a high-entropy per-launch token
+    desktop ``/ws`` and ``/api`` request must present a high-entropy per-launch token
     (``auth_token`` or an auto-generated one, exposed as ``app.state.auth_token``
     and printed by the CLI) via the ``token`` query param or ``X-LingChat-Token``
     header, and a WebSocket carrying an ``Origin`` header must match the server's
     own origin (blocking cross-site WebSocket hijacking from a malicious page).
+    Device management additionally requires a local header-authenticated
+    request. Opt-in ``/api/mobile/v1`` endpoints use separate credentials.
     Tests pass ``require_auth=False`` to exercise the bridge without the gate.
     """
     home_profile = (
@@ -158,6 +169,24 @@ def create_app(
         parsed = urlsplit(origin)
         return parsed.scheme == scheme and parsed.netloc == host_header
 
+    devices = None
+    if sum(x is not None for x in (mobile_origin, mobile_wifi, mobile_relay)) > 1:
+        raise ValueError("Choose exactly one mobile transport")
+    if (mobile_relay is None) != (relay_key_file is None):
+        raise ValueError("Relay mode requires both an endpoint and a key file")
+    channel: EncryptedMobile | None = None
+    if mobile_wifi is not None:
+        from lingchat.wifi import Wifi
+
+        channel = Wifi(mobile_wifi)
+    elif mobile_relay is not None and relay_key_file is not None:
+        from lingchat.relay_client import RelayClient
+
+        channel = RelayClient(mobile_relay, relay_key_file, profile.workspace_path())
+    if mobile_origin is not None or channel is not None:
+        if not require_auth:
+            raise ValueError("Mobile pairing requires authenticated LingChat")
+        devices = Devices(mobile_origin, profile, device_directory, channel=channel)
     store, notice = open_store(profile)
     if notice:
         print(f"lingchat: {notice}")
@@ -176,7 +205,10 @@ def create_app(
                 service = running_home(
                     home_profile, lark=lark_config, telegram=telegram_config
                 )
-            async with service if service is not None else nullcontext():
+            async with (
+                service if service is not None else nullcontext(),
+                channel.listen() if channel else nullcontext(),
+            ):
                 yield
         finally:
             shutting_down = True
@@ -237,6 +269,9 @@ def create_app(
         if not _token_ok(token or ws.headers.get("x-lingchat-token")):
             await ws.close(code=4401)
             return
+        await serve(ws, session)
+
+    async def serve(ws: WebSocket, session: str | None) -> None:
         await ws.accept()
         if shutting_down:
             await ws.close(code=1012)
@@ -274,8 +309,16 @@ def create_app(
             if web_session is not None:
                 web_session.channel.detach(ws)
 
-    @app.get("/api/sessions")
-    async def list_sessions(_: None = Depends(_require_token)) -> dict[str, Any]:
+    @app.get("/api/sessions", dependencies=[Depends(_require_token)])
+    async def desktop_sessions() -> dict[str, Any]:
+        # Keep management reachable even if the conversation is locked or
+        # the selected model can't start.
+        data = await list_sessions()
+        if devices is not None:
+            data["devices_enabled"] = True
+        return data
+
+    async def list_sessions() -> dict[str, Any]:
         if store is None:
             # notice tells the sidebar *why* history is off (None when the
             # profile opted out via sessions.enabled: false).
@@ -358,11 +401,10 @@ def create_app(
             "cursor": max(after, store.event_cursor(session_id)),
         }
 
-    @app.post("/api/sessions/{session_id}/fork")
+    @app.post("/api/sessions/{session_id}/fork", dependencies=[Depends(_require_token)])
     async def fork_session(
         session_id: str,
         body: _ForkBody,
-        _: None = Depends(_require_token),
     ) -> dict[str, Any]:
         if store is None or store.get(session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
@@ -438,6 +480,14 @@ def create_app(
         except SessionError:
             raise HTTPException(status_code=404, detail="unknown session") from None
         return meta.model_dump(mode="json")
+
+    if devices is not None and token is not None:
+        from lingchat.mobile import install_mobile
+
+        async def fork_mobile(sid: str) -> dict[str, Any]:
+            return await fork_session(sid, _ForkBody())
+
+        install_mobile(app, devices, profile, token, serve, list_sessions, fork_mobile)
 
     @app.get("/")
     async def index() -> FileResponse:

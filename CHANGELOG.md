@@ -7,6 +7,13 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ### Added
 
+- A [self-hosted relay](docs/relay.md) connects LingChat Mobile to the
+  computer over the internet. Run `lingchat-relay` on a VPS and use
+  `--mobile-relay` and `--relay-key-file` at home. **Devices** shows
+  registration status and offers pairing when the relay is online.
+- LingChat Mobile pairs from **Devices** on the local desktop. Use
+  `--mobile-wifi` with the computer's Wi-Fi or Tailscale IPv4 address for
+  a direct encrypted connection, or `--mobile-origin` with a private HTTPS proxy.
 - LingChat and AgentGUI show unread Home notifications, support marking
   individual items or all items read, and can clear the inbox or quote a
   notification in a draft. The interactive controls use LingCore's new
@@ -14,6 +21,9 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ### Changed
 
+- LingChat, AgentGUI and LingChat Mobile now use the
+  [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). See [NOTICE](NOTICE)
+  for earlier Apache-2.0 grants and font licenses.
 - AgentGUI's **Ask** mode now uses `daily_recall` to read earlier closed
   conversations when the LingCore profile enables it at startup. Support
   for `journal_read` has been removed from this mode.

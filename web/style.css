@@ -1612,3 +1612,27 @@ main#messages {
 .ticket-list button { margin: 4px; padding: 6px 10px; }
 .ticket-list textarea { width: 100%; min-height: 70px; }
 .run-progress { margin: 12px 0; font-size: .85rem; opacity: .8; }
+
+/* Local device management */
+#devices-open[hidden], #devices [hidden] { display: none; }
+#devices { width: min(460px, calc(100% - 28px)); }
+#devices .modal-card { background: var(--surface-fallback); overflow-wrap: anywhere; }
+#devices header, #device-list > div {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+#devices h2 { font-size: 19px; font-weight: 620; }
+#devices p, #device-list > div { font-size: 14px; line-height: 1.5; margin: 14px 0; }
+#device-profile, #devices details { color: var(--text-2); font-size: 13px; }
+#devices summary { cursor: pointer; }
+#devices .modal-actions { flex-wrap: wrap; }
+#devices:has(#device-setup:not([hidden])) .modal-actions { display: none; }
+#device-setup ol { padding-left: 20px; font-size: 14px; line-height: 1.5; }
+#device-setup li + li { margin-top: 12px; }
+#device-setup details { margin-top: 16px; }
+#device-setup code { margin-top: 8px; padding: 9px 10px; user-select: all; }
+#device-qr { display: block; width: min(258px, 100%); margin: 0 auto 16px; border-radius: 10px; }
+#device-code {
+  display: block; padding: 12px; text-align: center; font: 600 32px var(--mono);
+  letter-spacing: 0.15em; color: var(--accent); background: var(--accent-soft); border-radius: 12px;
+}
+#device-payload { resize: none; width: 100%; padding: 8px; background: var(--bg); color: var(--text); }
