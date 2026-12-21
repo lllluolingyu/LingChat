@@ -15,6 +15,7 @@ import {
   Square,
   History,
   Plus,
+  ChevronDown,
   Copy,
   ShieldCheck,
   RefreshCw,
@@ -41,6 +42,8 @@ type Props = {
   remember: (id: string) => void;
   change: (id: string | null) => void;
   showHistory: () => void;
+  profile: string;
+  showDevice: () => void;
   draft: string;
   edit: (text: string) => void;
   expired: () => void;
@@ -66,6 +69,8 @@ export function Chat({
   remember,
   change,
   showHistory,
+  profile,
+  showDevice,
   draft,
   edit,
   expired,
@@ -208,22 +213,32 @@ export function Chat({
       style={S.flex}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={[S.spread, { paddingHorizontal: 14 }]}>
+      <View style={[S.spread, { paddingHorizontal: 14, minHeight: 56 }]}>
         <Action label="Chat history" icon={History} onPress={showHistory} />
-        <Text
-          numberOfLines={1}
-          style={[S.body, { flex: 1, textAlign: 'center', fontWeight: '600' }]}
+        <Pressable
+          onPress={showDevice}
+          accessibilityRole="button"
+          accessibilityHint="Open device settings"
+          style={[S.flex, { alignItems: 'center', justifyContent: 'center', minHeight: 44 }]}
         >
-          {state === 'online'
-            ? title
-            : (
-                {
-                  busy: 'Open elsewhere',
-                  connecting: 'Connecting…',
-                  offline: 'Reconnecting…',
-                } as const
-              )[state]}
-        </Text>
+          <Text numberOfLines={1} style={[S.body, { fontWeight: '600' }]}>
+            {state === 'online'
+              ? title
+              : (
+                  {
+                    busy: 'Open elsewhere',
+                    connecting: 'Connecting…',
+                    offline: 'Reconnecting…',
+                  } as const
+                )[state]}
+          </Text>
+          <View style={[S.row, { gap: 4 }]}>
+            <Text numberOfLines={1} style={{ color: color.muted, fontSize: 13, flexShrink: 1 }}>
+              {profile}
+            </Text>
+            <ChevronDown color={color.muted} size={13} />
+          </View>
+        </Pressable>
         <Action label="New chat" icon={Plus} onPress={() => change(null)} />
       </View>
       <ScrollView

@@ -1,5 +1,14 @@
-import React, { memo } from 'react';
-import { Alert, Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { memo, useState } from 'react';
+import {
+  Alert,
+  Linking,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import type { MarkedToken, Token, Tokens } from 'marked';
 import { inlineRuns, markdownBlocks, tableColumns } from './markdown';
 import { color, Mark, S, serif } from './ui';
@@ -38,11 +47,18 @@ function inline(tokens: Token[]) {
 }
 
 function Table({ table }: { table: Tokens.Table }) {
-  const widths = tableColumns(table);
+  const [available, setAvailable] = useState(0);
+  const { fontScale } = useWindowDimensions();
+  const widths = tableColumns(table, available, fontScale);
   return (
     <View style={styles.box}>
-      <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator>
-        <View style={{ flexGrow: 1 }}>
+      <ScrollView
+        horizontal
+        nestedScrollEnabled
+        alwaysBounceHorizontal={false}
+        onLayout={(event) => setAvailable(event.nativeEvent.layout.width)}
+      >
+        <View style={{ minWidth: available }}>
           {[table.header, ...table.rows].map((row, index) => (
             <View key={index} style={[styles.row, index === 0 ? styles.head : styles.border]}>
               {row.map((cell, i) => (
@@ -52,7 +68,7 @@ function Table({ table }: { table: Tokens.Table }) {
                   style={[
                     styles.cell,
                     { width: widths[i], textAlign: cell.align ?? 'left' },
-                    cell.header && styles.bold,
+                    cell.header && styles.columnTitle,
                   ]}
                 >
                   {inline(cell.tokens)}
@@ -203,5 +219,13 @@ const styles = StyleSheet.create({
   },
   border: { borderTopColor: color.line, borderTopWidth: 1 },
   head: { backgroundColor: color.tint },
-  cell: { flexGrow: 1, color: color.ink, fontSize: 15, lineHeight: 22, padding: 10 },
+  columnTitle: { fontWeight: '600' },
+  cell: {
+    color: color.ink,
+    fontSize: 15,
+    lineHeight: 21,
+    fontVariant: ['tabular-nums'],
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+  },
 });

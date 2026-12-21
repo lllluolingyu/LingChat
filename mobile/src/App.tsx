@@ -36,7 +36,7 @@ import {
   serverLabel,
   eventReminder,
 } from './protocol';
-import { Brand, Button, Hills, S, Section, color } from './ui';
+import { Brand, Button, S, Section, color } from './ui';
 import Pair from './Pair';
 import { Chat } from './Chat';
 
@@ -96,7 +96,7 @@ function Remote({ link, forget }: { link: Link; forget: () => Promise<void> }) {
     sessions: Session[];
   }>();
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState<'auto' | 'pull'>();
   const [draft, edit] = useState('');
   const [visit, setVisit] = useState(0);
   const current = useRef<string | null>(null);
@@ -139,40 +139,43 @@ function Remote({ link, forget }: { link: Link; forget: () => Promise<void> }) {
     }
   }, [link, me, expired]);
 
-  const refresh = useCallback(async () => {
-    const n = ++generation.current;
-    setLoading(true);
-    setError('');
-    try {
-      if (!me) {
-        const info = await request<Me>(link, '/me');
-        const last = await SecureStore.getItemAsync('session.' + info.id).catch(() => null);
+  const refresh = useCallback(
+    async (pulled = false) => {
+      const n = ++generation.current;
+      setLoading(pulled ? 'pull' : 'auto');
+      setError('');
+      try {
+        if (!me) {
+          const info = await request<Me>(link, '/me');
+          const last = await SecureStore.getItemAsync('session.' + info.id).catch(() => null);
+          if (n !== generation.current) return;
+          current.current = last && /^[a-f0-9]{32}$/.test(last) ? last : null;
+          if (!info.today) setPage('chat');
+          setMe(info);
+        } else if (page === 'today') {
+          const agenda = await request<Agenda>(link, '/today');
+          if (n === generation.current) setData(agenda);
+        } else if (page === 'inbox') {
+          const num = ++lastInbox.current;
+          const list = await request<Inbox>(link, '/inbox');
+          if (num === lastInbox.current && n === generation.current) setInbox(list);
+        } else if (page === 'history') {
+          const list = await request<{ enabled: boolean; sessions: Session[] }>(
+            link,
+            '/sessions',
+          );
+          if (n === generation.current) setSessions(list);
+        }
+      } catch (e) {
         if (n !== generation.current) return;
-        current.current = last && /^[a-f0-9]{32}$/.test(last) ? last : null;
-        if (!info.today) setPage('chat');
-        setMe(info);
-      } else if (page === 'today') {
-        const agenda = await request<Agenda>(link, '/today');
-        if (n === generation.current) setData(agenda);
-      } else if (page === 'inbox') {
-        const num = ++lastInbox.current;
-        const list = await request<Inbox>(link, '/inbox');
-        if (num === lastInbox.current && n === generation.current) setInbox(list);
-      } else if (page === 'history') {
-        const list = await request<{ enabled: boolean; sessions: Session[] }>(
-          link,
-          '/sessions',
-        );
-        if (n === generation.current) setSessions(list);
+        if (e instanceof ApiError && e.status === 401) expired();
+        else setError((e as Error).message);
+      } finally {
+        if (n === generation.current) setLoading(undefined);
       }
-    } catch (e) {
-      if (n !== generation.current) return;
-      if (e instanceof ApiError && e.status === 401) expired();
-      else setError((e as Error).message);
-    } finally {
-      if (n === generation.current) setLoading(false);
-    }
-  }, [link, me, page, expired]);
+    },
+    [link, me, page, expired],
+  );
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'inactive') setActive(state === 'active');
@@ -253,20 +256,25 @@ function Remote({ link, forget }: { link: Link; forget: () => Promise<void> }) {
   const unread = inbox?.unread ?? 0;
   return (
     <>
-      <View style={S.bar}>
-        <Brand />
-        <Pressable
-          style={[S.row, { flexShrink: 1, minHeight: 44 }]}
-          accessibilityRole="button"
-          accessibilityLabel="Device settings"
-          onPress={() => setPage(page === 'device' ? (me?.today ? 'today' : 'chat') : 'device')}
-        >
-          <Text numberOfLines={1} style={[S.muted, { flexShrink: 1 }]}>
-            {me?.profile ?? 'Device'}
-          </Text>
-          <ChevronDown color={color.muted} size={16} />
-        </Pressable>
-      </View>
+      {page !== 'chat' && (
+        <View style={S.bar}>
+          <Brand />
+          <Pressable
+            style={[S.row, { flexShrink: 1, minHeight: 44 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Device settings"
+            onPress={() =>
+              setPage(page === 'device' ? (me?.today ? 'today' : 'chat') : 'device')
+            }
+          >
+            {me && loading === 'auto' && <ActivityIndicator color={color.clay} />}
+            <Text numberOfLines={1} style={[S.muted, { flexShrink: 1 }]}>
+              {me?.profile ?? 'Device'}
+            </Text>
+            <ChevronDown color={color.muted} size={16} />
+          </Pressable>
+        </View>
+      )}
       {page === 'chat' && me ? (
         active ? (
           <Chat
@@ -278,6 +286,8 @@ function Remote({ link, forget }: { link: Link; forget: () => Promise<void> }) {
             draft={draft}
             edit={edit}
             showHistory={() => setPage('history')}
+            profile={me.profile}
+            showDevice={() => setPage('device')}
             expired={expired}
             syncInbox={syncInbox}
           />
@@ -288,13 +298,17 @@ function Remote({ link, forget }: { link: Link; forget: () => Promise<void> }) {
         <ScrollView
           contentContainerStyle={S.content}
           refreshControl={
-            <RefreshControl refreshing={loading} onRefresh={refresh} tintColor={color.clay} />
+            <RefreshControl
+              refreshing={loading === 'pull'}
+              onRefresh={() => refresh(true)}
+              tintColor={color.clay}
+            />
           }
         >
           {error ? (
             <View style={S.panel}>
               <Text style={S.alert}>{error}</Text>
-              <Button label="Try again" onPress={refresh} subtle />
+              <Button label="Try again" onPress={() => refresh(true)} subtle />
             </View>
           ) : null}
           {page === 'device' ? (
@@ -439,10 +453,29 @@ function Today({ data, ask }: { data?: Agenda; ask: (text: string) => void }) {
   const next = rows.find((r) => r.next);
   return (
     <>
-      <Text style={S.title}>Today</Text>
+      <View style={[S.spread, { flexWrap: 'wrap', marginTop: 6, marginBottom: 4 }]}>
+        <Text style={[S.title, { marginTop: 0, marginBottom: 0 }]}>Today</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => ask('/today ')}
+          style={({ pressed }) => [
+            S.row,
+            {
+              paddingHorizontal: 15,
+              minHeight: 44,
+              borderRadius: 22,
+              backgroundColor: color.tint,
+              opacity: pressed ? 0.65 : 1,
+            },
+          ]}
+        >
+          <MessageCircle size={17} color={color.clay} />
+          <Text style={S.link}>Ask Daily</Text>
+        </Pressable>
+      </View>
       {data && (
         <>
-          <Text style={[S.muted, { marginBottom: 18 }]}>
+          <Text style={S.muted}>
             {data.date} · {data.timezone} · As of {data.as_of.slice(11, 16)}
           </Text>
           {data.home?.service && data.home.service !== 'running' && (
@@ -453,43 +486,18 @@ function Today({ data, ask }: { data?: Agenda; ask: (text: string) => void }) {
           {data.incomplete?.length > 0 && (
             <Text style={S.alert}>Partial agenda · {data.incomplete.join(', ')}</Text>
           )}
-          <View style={S.hero}>
-            <Hills />
-            <Text style={S.label}>{next ? 'ON THE CALENDAR' : 'DAILY'}</Text>
-            <Text style={[S.h2, { width: '70%' }]}>{next?.title ?? 'Plan your day'}</Text>
-            {next && (
-              <Text style={[S.muted, { width: '65%' }]}>
-                {next.time} · {next.detail}
-              </Text>
-            )}
-            <Pressable
-              style={[
-                S.row,
-                {
-                  alignSelf: 'flex-start',
-                  paddingHorizontal: 12,
-                  minHeight: 44,
-                  backgroundColor: color.panel,
-                  borderRadius: 12,
-                },
-              ]}
-              accessibilityRole="button"
-              onPress={() => {
-                if (!next) return ask('/today');
-                const now = Math.max(Date.now(), Date.parse(data.as_of));
-                ask(next.startsAt > now ? eventReminder(next, now) : '/today');
-              }}
-            >
-              {next ? (
-                <Bell size={16} color={color.clay} />
-              ) : (
-                <Sun size={16} color={color.clay} />
-              )}
-              <Text style={S.link}>{next ? 'Remind me' : 'Ask Daily'}</Text>
-            </Pressable>
-          </View>
-          <View style={S.spread}>
-            <Section>Agenda</Section>
+          <View
+            style={[
+              S.spread,
+              {
+                flexWrap: 'wrap',
+                marginTop: 17,
+                borderBottomWidth: 1,
+                borderBottomColor: color.line,
+              },
+            ]}
+          >
+            <Text style={[S.section, { marginTop: 0, marginBottom: 0 }]}>Agenda</Text>
             <Pressable
               accessibilityRole="button"
               style={[S.row, { minHeight: 44 }]}
@@ -510,12 +518,31 @@ function Today({ data, ask }: { data?: Agenda; ask: (text: string) => void }) {
                 <Bell size={17} color={color.clay} />
               )}
               <View style={S.flex}>
+                {e === next && <Text style={S.label}>UP NEXT</Text>}
                 <Text style={[S.body, e.elapsed && S.muted]}>{e.title}</Text>
                 {!!e.detail && <Text style={S.muted}>{e.detail}</Text>}
               </View>
+              {e === next && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={'Remind me about ' + e.title}
+                  style={[S.icon, { backgroundColor: color.tint, borderRadius: 22 }]}
+                  onPress={() => {
+                    const now = Math.max(Date.now(), Date.parse(data.as_of));
+                    ask(e.startsAt > now ? eventReminder(e, now) : '/today');
+                  }}
+                >
+                  <Bell size={19} color={color.clay} />
+                </Pressable>
+              )}
             </View>
           ))}
-          {!rows.length && <Text style={S.muted}>No events or reminders listed here.</Text>}
+          {!rows.length && (
+            <View style={[S.row, { paddingVertical: 18 }]}>
+              <CalendarDays size={18} color={color.muted} />
+              <Text style={[S.muted, S.flex]}>No events or reminders listed here.</Text>
+            </View>
+          )}
           {['overdue', 'today', 'undated', 'upcoming'].map((group) => {
             const list = data.tasks?.[group]?.tasks;
             if (!list?.length) return null;
@@ -550,13 +577,6 @@ function Today({ data, ask }: { data?: Agenda; ask: (text: string) => void }) {
               </View>
             );
           })}
-          <View style={S.spacer} />
-          <Button
-            label="Ask about today"
-            icon={MessageCircle}
-            subtle
-            onPress={() => ask('/today ')}
-          />
         </>
       )}
     </>

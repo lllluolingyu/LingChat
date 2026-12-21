@@ -87,21 +87,36 @@ export function inlineRuns(tokens: Token[]): Run[] {
   return result;
 }
 
-// Keep dates and short labels compact. Let prose wrap within a column, and
-// let the table scroll sideways on a narrow screen.
-export function tableColumns(table: Tokens.Table): number[] {
+// Size from visible text, then fit the actual message width (also inside
+// quotes and lists). Each row must use the same column boundaries.
+export function tableColumns(table: Tokens.Table, available = 0, fontScale = 1): number[] {
   const widths = table.header.map(() => 78);
   for (const row of [table.header, ...table.rows]) {
     row.forEach((cell, i) => {
       let width = 24;
       for (const run of inlineRuns(cell.tokens)) {
         for (const char of run.text) {
-          width += char.charCodeAt(0) > 255 ? 16 : 8.5;
+          // Tabular digits need a little more room than average Latin text.
+          width += char.charCodeAt(0) > 255 ? 16 : char >= '0' && char <= '9' ? 9.5 : 8.5;
           if (width >= 242) break;
         }
+        if (width >= 242) break;
       }
       widths[i] = Math.max(widths[i], Math.min(width, 242));
     });
   }
-  return widths;
+  const preferred = widths.map((w) => (w - 24) * fontScale + 24);
+  const total = preferred.reduce((a, b) => a + b, 0);
+  if (total <= available) {
+    const extra = (available - total) / preferred.length;
+    return preferred.map((w) => w + extra);
+  }
+
+  // Keep short labels intact. Wrap prose if it buys us a full table on
+  // screen, otherwise let the reader scroll at the preferred widths.
+  const floors = preferred.map((w) => Math.min(w, 24 + 96 * fontScale));
+  const minimum = floors.reduce((a, b) => a + b, 0);
+  if (available < minimum) return preferred;
+  const share = (available - minimum) / (total - minimum);
+  return preferred.map((w, i) => floors[i] + (w - floors[i]) * share);
 }

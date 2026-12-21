@@ -84,6 +84,37 @@ test('table widths use visible labels and bound long prose', () => {
   assert.equal(inlineRuns(table.rows[0][1].tokens)[0].href, 'https://example.org/a/long/path');
 });
 
+test('a short status table fills its container, including after a resize', () => {
+  const [table] = markdownBlocks('| 类别 | 状态 |\n| --- | --- |\n| 未指定日期的任务 | 无 |');
+  for (const width of [285, 394, 600]) {
+    const [label, status] = tableColumns(table, width);
+    assert.equal(label + status, width);
+    assert.ok(label > status && status >= 78);
+  }
+});
+
+test('prose wraps before the table scrolls, with room for larger text', () => {
+  const [table] = markdownBlocks(
+    '| 时间 | 来源 | 备注 |\n| --- | :---: | ---: |\n| 2026-12-21 | 报告 | ' +
+      '说明'.repeat(30) +
+      ' |',
+  );
+  const [date, source, note] = tableColumns(table, 350);
+  assert.equal(date + source + note, 350);
+  assert.equal(date, tableColumns(table)[0]);
+  assert.ok(date >= 116, 'an ISO date fits with tabular digits and cell padding');
+  assert.ok(note < 242 && note >= 120);
+  for (const [width, scale] of [
+    [260, 1],
+    [350, 1.6],
+  ]) {
+    const columns = tableColumns(table, width, scale);
+    assert.ok(columns.reduce((a, b) => a + b, 0) > width);
+    assert.deepEqual(columns, tableColumns(table, 0, scale));
+    assert.ok(columns.every(Number.isFinite));
+  }
+});
+
 test('streaming, final and restored messages preserve the same Markdown source', () => {
   let state = empty;
   for (const char of sources) {
