@@ -17,6 +17,7 @@ import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from lingcore.config import AgentProfile, LLMCfg
 from lingcore.errors import ConfigError
 from noise.connection import Keypair, NoiseConnection
 from websockets.asyncio.client import connect
@@ -213,7 +214,8 @@ async def test_wss_host_pairing_chat_and_revocation(tmp_path, monkeypatch):
         asyncio.timeout(18),
     ):
         endpoint = "wss://127.0.0.1:" + str(server.sockets[0].getsockname()[1])
-        profile = _write_profile(tmp_path, [])
+        profile = AgentProfile.load(_write_profile(tmp_path, []))
+        profile.llm = LLMCfg(backend="openai-siwc", model="first")
 
         def app_for_host():
             return create_app(
@@ -307,6 +309,11 @@ async def test_wss_host_pairing_chat_and_revocation(tmp_path, monkeypatch):
                 await asyncio.sleep(0.025)
             assert (await call(token, "/me"))["status"] == 200
 
+        # Restart with different inference settings. The phone keeps using its
+        # original relay route, pinned server identity and device approval.
+        profile.llm = LLMCfg(
+            backend="openai-siwc", model="second", transport="websocket"
+        )
         async with desktop() as admin:
             assert route in relay.hosts
             async with session(token, "/ws", "WS") as (send, receive):

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import ipaddress
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -65,6 +66,92 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def _remove_model_tuning(llm: dict[str, Any] | None) -> None:
+    """Keep provider, account, endpoint and unknown options in the consent scope."""
+    if llm is None:
+        return
+    for key in (
+        "model",
+        "transport",
+        "send_session_id",
+        "send_prompt_cache_key",
+        "timeout",
+        "max_retries",
+        "stream_retries",
+    ):
+        llm.pop(key, None)
+    sampling = llm["sampling"]
+    for key in (
+        "temperature",
+        "top_p",
+        "max_tokens",
+        "max_output_tokens",
+        "reasoning_effort",
+    ):
+        sampling.pop(key, None)
+    reasoning = sampling.get("reasoning")
+    if isinstance(reasoning, dict):
+        reasoning.pop("effort", None)
+        if not reasoning:
+            del sampling["reasoning"]
+
+
+def _registry_path(
+    state: Path, origin: str, workspace: str, profile: AgentProfile
+) -> Path:
+    # The pre-upgrade filename included every setting. A simultaneous Daily
+    # upgrade may also have switched SIWC's default transport from HTTP.
+    config = profile.model_dump(mode="json")
+    source = str(getattr(profile, "_source_dir", ""))
+    location = [origin, source, workspace]
+    legacy = digest(json.dumps([*location, config], sort_keys=True))
+    llm = config["llm"]
+    if (
+        llm.get("backend") == "openai-siwc"
+        and llm.get("transport") == "websocket"
+        and not os.path.lexists(state / f"devices-{legacy}.sqlite3")
+    ):
+        # Only the transport may differ. An existing WebSocket registry,
+        # including one where all phones were revoked, always wins.
+        llm["transport"] = "http"
+        legacy = digest(json.dumps([*location, config], sort_keys=True))
+    _remove_model_tuning(llm)
+    _remove_model_tuning(config["media_fallback"]["image"])
+    _remove_model_tuning(config["output_rewrite"]["llm"])
+    stable = digest(json.dumps(["mobile-v2", *location, config], sort_keys=True))
+
+    # Bind once, even for an empty registry. Never merge old grants or switch
+    # back to a different legacy database after revocation. Store only hashes
+    # and leave the original SQLite database and its identity in place.
+    index = state / "device-scopes.sqlite3"
+    if index.is_symlink():
+        raise ConfigError("Mobile device scope index must not be a symlink")
+    index.touch(mode=0o600, exist_ok=True)
+    with closing(sqlite3.connect(index)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS scopes(
+            scope TEXT PRIMARY KEY, registry TEXT NOT NULL UNIQUE)""")
+        old = state / f"devices-{legacy}.sqlite3"
+        canonical = state / f"devices-{stable}.sqlite3"
+        preferred = (
+            legacy
+            if not os.path.lexists(canonical) and os.path.lexists(old)
+            else stable
+        )
+        db.execute(
+            "INSERT INTO scopes VALUES(?,?) ON CONFLICT(scope) DO NOTHING",
+            (stable, preferred),
+        )
+        registry = db.execute(
+            "SELECT registry FROM scopes WHERE scope=?", (stable,)
+        ).fetchone()[0]
+        if not isinstance(registry, str) or not re.fullmatch(r"[0-9a-f]{64}", registry):
+            raise ConfigError("Invalid mobile device registry reference")
+        path = state / f"devices-{registry}.sqlite3"
+        if path.is_symlink():
+            raise ConfigError("Mobile device registry must not be a symlink")
+        return path
+
+
 def bearer(conn: HTTPConnection) -> str:
     header = conn.headers.get("authorization", "")
     if not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", header):
@@ -112,23 +199,12 @@ class Devices:
             raise ConfigError(
                 "Mobile device registry must be outside the agent workspace"
             )
-        # A different profile, workspace, permission configuration or origin
-        # requires fresh consent. Never serialize the profile itself to disk.
-        scope = json.dumps(
-            [
-                self.origin,
-                str(getattr(profile, "_source_dir", "")),
-                self.workspace,
-                profile.model_dump(mode="json"),
-            ],
-            sort_keys=True,
-        )
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.path = state / f"devices-{digest(scope)}.sqlite3"
-        if state.is_symlink() or state.stat().st_mode & 0o077 or self.path.is_symlink():
+        if state.is_symlink() or state.stat().st_mode & 0o077:
             raise ConfigError(
                 "Use a private directory for LingChat devices (mode 0700)"
             )
+        self.path = _registry_path(state, self.origin, self.workspace, profile)
         self.path.touch(mode=0o600, exist_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS devices(

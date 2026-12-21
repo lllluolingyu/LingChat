@@ -215,9 +215,11 @@ private. The relay carries only the LingChat mobile protocol.
 | Phone cannot connect | Check **Online** on the desktop, update the mobile app, check the phone's internet access and reopen the chat. Check recent messages before resending an interrupted request. |
 | A phone is lost | Revoke its device ID under **Devices** on the computer. This closes active chats. Review any work already started and scheduled reminders separately. |
 
-- Grants last 90 days. Restarting with the same profile, workspace, relay
-  address and local state preserves pairings. Changing the relay address
-  or profile settings can require fresh pairing.
+- Grants last 90 days. Changing the model, reasoning effort or the model's
+  HTTP/WebSocket transport keeps the same relay route, server identity and
+  paired devices. Changing the relay address, workspace, provider or tool
+  permissions can require fresh pairing. On upgrade, start with the
+  [currently paired settings](../mobile/README.md#manage-access) once.
 - To rotate the registration key, generate a new file with `--init-key`,
   securely transfer and install it with the same ownership and permissions,
   then restart the relay and LingChat with matching files. Rotation controls

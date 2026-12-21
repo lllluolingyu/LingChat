@@ -171,10 +171,18 @@ over HTTPS and WSS in proxy mode. Treat them as private like any
 - To disconnect from the phone, tap the profile name and **Unpair this phone**.
   If offline, **Forget locally** removes only the phone's copy. Revoke the
   device on the computer as well.
-- Access is scoped to the configured origin, profile and workspace. Revoke
-  old devices before changing settings. Restoring an earlier configuration
-  can restore its still-valid grants. Restarting the server drops pending
-  invitations and preserves paired phones for the same configuration.
+- You can change the model, reasoning effort or HTTP/WebSocket transport
+  and restart LingChat without pairing again. These changes keep the same
+  device list, expiration dates and revocations. Pending invitations expire
+  on restart.
+- The phone's connection address, profile, workspace, tool permissions and
+  configured provider, endpoint and account still determine access. Changing
+  these settings can require a new pairing. Revoke old devices before switching
+  profiles, since returning to an earlier profile can restore its active grants.
+- When upgrading, start LingChat once before changing models. LingChat keeps
+  the current device list and server identity. If Daily switches SIWC to
+  WebSocket during the upgrade and has no WebSocket device list yet, LingChat
+  uses the matching HTTP list. It never merges separate lists.
 
 ## Development checks
 
