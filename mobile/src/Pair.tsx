@@ -166,7 +166,10 @@ export default function Pair({ paired }: { paired: (link: Link) => void }) {
                 {pending.profile} · {serverLabel(pending.origin)}
               </Text>
             </View>
-            <Text style={S.muted}>Waiting for approval in LingChat → Devices…</Text>
+            <Text style={S.muted}>
+              Pairing follows this computer across profiles at this address. Waiting for
+              approval in LingChat → Devices…
+            </Text>
             <Button
               label="Cancel"
               disabled={busy}

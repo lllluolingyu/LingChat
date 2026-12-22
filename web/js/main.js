@@ -9,6 +9,7 @@ import { installDevices } from "./devices.js";
 
 import { createAttachmentQueue } from "/shared/attachments.js";
 import { createCommandMenu } from "/shared/command-menu.js";
+import { createStatusCard } from "/shared/status-card.js";
 import { createHomeInbox } from "/shared/home-inbox.js";
 import {
   api,
@@ -143,9 +144,11 @@ function reloadTranscript(notes = []) {
 }
 
 // --- slash-command menu -----------------------------------------------------
+const statusCard = createStatusCard(focusInput);
 const commands = createCommandMenu({
   inputEl,
   formEl,
+  onSubmit: send,
   onChange() {
     autosize();
     updateSendState();
@@ -169,6 +172,7 @@ function handle(msg) {
       selectInbox(msg.home_inbox ? "/api/home/inbox" : null);
       updateLimits(msg.limits);
       commands.setCommands(msg.commands);
+      statusCard.reset(msg.commands);
       const agentName = msg.agent || "the agent";
       setAgentIdentity(agentName, msg.model || "");
       agentChip.textContent = `${msg.agent} · ${msg.model}`;
@@ -218,6 +222,7 @@ function handle(msg) {
       setAgentIdentity("", "");
       inputEl.placeholder = "Message the agent…";
       commands.setCommands([]);
+      statusCard.reset([]);
       showBusySession(msg.session, msg.external);
       break;
     case "text":
@@ -303,6 +308,15 @@ function handle(msg) {
       reloadTranscript();
       break;
     case "final":
+      if (statusCard.accept(msg)) {
+        hideTyping();
+        break;
+      }
+      if (msg.command) {
+        pendingTurnNotes.push({ kind: "control", text: msg.text });
+        hideTyping();
+        break;
+      }
       // Streamed text already rendered; ensure a bubble exists if Final
       // arrived without prior deltas.
       if (isStreaming()) finalizeAgentMessage(msg.text || undefined);
@@ -313,6 +327,7 @@ function handle(msg) {
       finalizeAgentMessage();
       hideTyping();
       setTurnActive(false);
+      if (statusCard.finish()) break;
       {
         const notes = pendingTurnNotes;
         pendingTurnNotes = [];
@@ -390,16 +405,19 @@ function send() {
   const batch = attachments.items;
   if (!wsSend({ type: "user", text, attachments: batch })) return;
   pendingTurnNotes = [];
-  addUserMessage(text, batch);
-  finalizeAgentMessage();
-  stickToBottom();
+  const checking = statusCard.begin(text);
+  if (!checking) {
+    addUserMessage(text, batch);
+    finalizeAgentMessage();
+    stickToBottom();
+  }
   inputEl.value = "";
   commands.update();
   attachments.reset();
   autosize();
   updateSendState();
   setTurnActive(true);
-  showTyping();
+  if (!checking) showTyping();
 }
 
 stopEl.addEventListener("click", () => {

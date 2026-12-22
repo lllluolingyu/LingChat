@@ -132,3 +132,59 @@ def test_turn_stats_stream_live_and_replay_through_edit_and_fork(
             (0, [(100, 5), (120, 7)]),
             (4, [(90, 4)]),
         ]
+
+
+def test_status_and_manual_summary_usage_survive_replay(tmp_path: Path) -> None:
+    profile = tmp_path / "config.yaml"
+    profile.write_text(
+        f"name: test\nworkspace: {tmp_path}\nllm:\n  model: fake\ntools: []\n",
+        encoding="utf-8",
+    )
+
+    class Script:
+        usage_sink = None
+        calls = iter(
+            [
+                ("long answer " * 100, 2000, 1700),
+                ("latest", 1000, 0),
+                ("short summary", 400, 0),
+            ]
+        )
+
+        async def stream(self, messages, tools=None):
+            reply, total, hits = next(self.calls)
+            yield LLMChunk(text_delta=reply)
+            yield LLMChunk(finish_reason="stop")
+            self.usage_sink(TokenUsage("m", total, 8, hits))
+
+    client = TestClient(create_app(profile, require_auth=False, llm_factory=Script))
+
+    def status(ws):
+        ws.send_json({"type": "user", "text": "/status"})
+        frames = _drain_until(ws, "turn_end")
+        return next(f["status"] for f in frames if f["type"] == "final")
+
+    with client.websocket_connect("/ws") as ws:
+        sid = ws.receive_json()["session"]
+        for message in ["old", "new", "/compact"]:
+            ws.send_json({"type": "user", "text": message})
+            _drain_until(ws, "turn_end")
+        snapshot = status(ws)
+        assert snapshot["compaction_count"] == 1
+        assert snapshot["session_input_tokens"] == 3400
+        assert snapshot["session_cached_tokens"] == 1700
+        assert snapshot["input_tokens"] == 1000 and snapshot["cached_tokens"] == 0
+    events = client.get(f"/api/sessions/{sid}").json()["events"]
+    summary = next(row for row in events if row["type"] == "compact")
+    assert [(u["input"], u["purpose"]) for u in summary["usage"]] == [(400, "summary")]
+    with client.websocket_connect(f"/ws?session={sid}") as ws:
+        assert ws.receive_json()["session"] == sid
+        replay = status(ws)
+        for key in (
+            "compaction_count",
+            "session_input_tokens",
+            "session_cached_tokens",
+            "input_tokens",
+            "cached_tokens",
+        ):
+            assert replay[key] == snapshot[key]

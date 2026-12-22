@@ -302,22 +302,31 @@ async def test_wss_host_pairing_chat_and_revocation(tmp_path, monkeypatch):
                 )
             ).status_code == 200
             token = (await call(claim["poll"], "/exchange", "POST"))["data"]["token"]
-            assert (await call(token, "/me"))["data"]["id"] == result["id"]
+            first = (await call(token, "/me"))["data"]
+            assert first["id"] == result["id"]
             control = relay.hosts[route]
             await control.close(1012)
             while relay.hosts.get(route) in (None, control):
                 await asyncio.sleep(0.025)
             assert (await call(token, "/me"))["status"] == 200
 
-        # Restart with different inference settings. The phone keeps using its
+        # Restart with a different profile. The phone keeps using its
         # original relay route, pinned server identity and device approval.
+        profile.name = "another"
+        profile.workspace = str(tmp_path / "new-workspace")
         profile.llm = LLMCfg(
             backend="openai-siwc", model="second", transport="websocket"
         )
         async with desktop() as admin:
             assert route in relay.hosts
+            second = (await call(token, "/me"))["data"]
+            assert second["id"] == first["id"]
+            assert second["profile"] == "another"
+            assert second["profile_id"] != first["profile_id"]
             async with session(token, "/ws", "WS") as (send, receive):
-                assert (await receive())["type"] == "hello"
+                hello = await receive()
+                assert hello["type"] == "hello"
+                assert hello["profile_id"] == second["profile_id"]
                 await send(type="user", text="Test")
                 while (event := await receive())["type"] != "final":
                     assert event["type"] != "turn_end"

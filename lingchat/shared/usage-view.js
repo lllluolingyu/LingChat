@@ -117,7 +117,7 @@ export function createUsageView({ row, t = english, locale = () => undefined } =
     if (s.metered) {
       let text = `${compactTokens(s.tokens.total)} tok`;
       const hit = cacheHitPct(s.tokens);
-      if (hit != null) text += ` · ${t("stats.cache_hit", { pct: Math.floor(hit) })}`;
+      if (hit != null) text += ` · ${t("stats.cache_hit", { pct: hit.toFixed(1) })}`;
       if (s.costUsd != null) text += ` · $${s.costUsd.toFixed(s.costUsd < 1 ? 4 : 2)}`;
       $("stat-tokens-text").textContent = text;
       tokensEl.title = tokensTitle(s.tokens);

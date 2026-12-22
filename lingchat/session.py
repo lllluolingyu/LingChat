@@ -241,6 +241,18 @@ class WebSession:
         if self._closed or (self._turn_task is not None and not self._turn_task.done()):
             return False
         history = self.history()
+        if not getattr(self.agent, "session_command", lambda _: None)(incoming):
+            self._stage_user(history, incoming)
+        self.channel.begin(history)
+        self._idle.clear()
+        task = asyncio.create_task(self._run_turn(self._resolve_input(incoming)))
+        self._turn_task = task
+        self._turn_terminal = False
+        self._tasks.add(task)
+        task.add_done_callback(self._turn_done)
+        return True
+
+    def _stage_user(self, history: dict[str, Any], incoming: UserInput) -> None:
         seq = (
             self._store.next_sequence(self._session_id)
             if self._store is not None and self._session_id is not None
@@ -257,14 +269,6 @@ class WebSession:
                 ),
             }
         )
-        self.channel.begin(history)
-        self._idle.clear()
-        task = asyncio.create_task(self._run_turn(self._resolve_input(incoming)))
-        self._turn_task = task
-        self._turn_terminal = False
-        self._tasks.add(task)
-        task.add_done_callback(self._turn_done)
-        return True
 
     def _turn_done(self, task: asyncio.Task[None]) -> None:
         self._tasks.discard(task)
@@ -387,6 +391,14 @@ class WebSession:
 
     async def _edit_turn(self, seq: object, text: str) -> None:
         """Rewind to a stored user message and regenerate from edited text."""
+        if getattr(self.agent, "session_command", lambda _: None)(text):
+            await self._safe_send(
+                {
+                    "type": "edit_rejected",
+                    "message": "Send session commands as a new message.",
+                }
+            )
+            return
         if self._turn_task is not None and not self._turn_task.done():
             await self._safe_send(
                 {
@@ -511,11 +523,20 @@ class WebSession:
                     lambda: self.agent.background, self._idle, self._background_turn
                 )
             )
+
+        def greeting() -> dict[str, Any]:
+            frame = self.hello(
+                home_inbox=getattr(inbox_profile, "home", None) is not None
+            )
+            if profile_id := getattr(
+                getattr(ws, "state", None), "mobile_profile_id", None
+            ):
+                frame["profile_id"] = profile_id
+            return frame
+
         await self.channel.attach(
             ws,
-            lambda: self.hello(
-                home_inbox=getattr(inbox_profile, "home", None) is not None
-            ),
+            greeting,
             self.history,
             lambda: [
                 p.message

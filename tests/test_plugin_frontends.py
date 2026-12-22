@@ -76,6 +76,16 @@ def test_lingcore_backend_resolves_commands_and_closes(tmp_path):
         agent = backend.agent
         original_close = agent.aclose
 
+        for command in ("/status", "/compact"):
+            frames = [f async for f in backend.run_turn(UserTurn(command))]
+            assert frames[-1].type == "final" and frames[-1].data["command"] == command
+            if command == "/status":
+                assert frames[-1].data["status"]["model"] == "fake"
+                assert frames[-1].data["status"]["messages"] == 0
+            else:
+                assert "status" not in frames[-1].data
+        assert not captured and not agent.context.messages
+
         async def close():
             notices.append(agent)
             await original_close()

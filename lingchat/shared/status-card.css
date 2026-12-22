@@ -1,0 +1,129 @@
+.session-status {
+  width: min(462px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  padding: 0;
+  margin: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-pop);
+  background: var(--surface-fallback);
+  color: var(--text);
+  font: 14px/1.45 var(--sans);
+  font-variant-numeric: tabular-nums;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.session-status::backdrop { background: var(--backdrop); }
+.session-status article { padding: 0 clamp(18px, 5vw, 26px) 18px; }
+.session-status header, .session-status .sc-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.session-status header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--surface-fallback);
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.session-status h2, .session-status h3, .session-status p, .session-status dl,
+.session-status dd { margin: 0; }
+.session-status h2 { font-size: 15px; font-weight: 600; }
+.session-status h2 small {
+  display: inline-block;
+  margin-left: 12px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 400;
+}
+.session-status header button {
+  flex: none;
+  margin-right: -9px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  font: 24px/1 var(--sans);
+}
+.session-status header button:hover { background: var(--glass-bg); color: var(--text); }
+.session-status header button:focus-visible { outline: 2px solid var(--accent); }
+.session-status h3 { margin-top: 18px; font: 600 21px/1.3 var(--sans); letter-spacing: -0.025em; }
+.session-status .sc-runtime { color: var(--text-2); margin-top: 3px; font-size: 13px; }
+.session-status .sc-text { white-space: pre-wrap; margin-top: 16px; }
+.session-status .sc-context { margin: 20px 0 0; }
+.session-status .sc-percent { color: var(--accent); }
+.session-status progress {
+  display: block;
+  width: 100%;
+  height: 7px;
+  margin: 0;
+  border: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  appearance: none;
+  background: var(--border);
+  accent-color: var(--accent);
+}
+.session-status progress::-webkit-progress-bar { background: transparent; }
+.session-status progress::-webkit-progress-value { background: var(--accent); border-radius: 10px; }
+.session-status progress::-moz-progress-bar { background: var(--accent); }
+.session-status .sc-track { position: relative; margin: 10px 0; }
+.session-status .sc-tick, .session-status .sc-key::before {
+  width: 2px;
+  border-radius: 2px;
+  background: var(--text);
+}
+.session-status .sc-tick {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  margin-left: -1px;
+  box-shadow: 0 0 0 1px var(--surface-fallback);
+}
+.session-status .sc-key::before {
+  content: "";
+  display: inline-block;
+  height: 10px;
+  margin-right: 6px;
+}
+.session-status .sc-muted, .session-status .sc-counts,
+.session-status dt, .session-status dd small {
+  color: var(--text-2);
+  font: 400 13px/1.45 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.session-status .sc-counts { flex-wrap: wrap; gap: 3px 12px; }
+.session-status .sc-gap { margin: 10px 0 3px; font-size: 13px; font-weight: 500; }
+.session-status .sc-section, .session-status footer {
+  padding-top: 14px;
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.session-status .sc-section .sc-line + .sc-line, .session-status .sc-section p { margin-top: 5px; }
+.session-status .sc-reduction { color: var(--text); }
+.session-status .sc-rates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(124px, 100%), 1fr));
+  gap: 12px;
+  margin-top: 9px;
+}
+.session-status .sc-rates > div + div {
+  padding-left: 16px;
+  border-left: 1px solid var(--border);
+}
+.session-status dd { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+.session-status dd small { display: block; font-size: 12px; letter-spacing: normal; }
+.session-status footer { color: var(--text-2); font-size: 12px; }
+@media (max-width: 420px) {
+  .session-status .sc-counts { font-size: 12px; gap: 3px 8px; }
+  .session-status .sc-gap { text-wrap: balance; }
+  .session-status .sc-section, .session-status footer { margin-top: 12px; padding-top: 11px; }
+}

@@ -90,7 +90,7 @@ export function createLedger() {
     }
     r.metered = true;
     if (
-      frame.purpose !== "output_rewrite" &&
+      frame.purpose !== "output_rewrite" && frame.purpose !== "summary" &&
       frame.context_pct != null &&
       Number.isFinite(Number(frame.context_pct))
     ) {

@@ -31,7 +31,12 @@ function setup() {
   globalThis.document = { createElement: () => new Element() };
   const input = new Element(), inner = new Element();
   let changes = 0;
-  const controller = createCommandMenu({ inputEl: input, formEl: { querySelector: () => inner }, onChange() { changes++; } });
+  const sent = [];
+  const controller = createCommandMenu({
+    inputEl: input, formEl: { querySelector: () => inner },
+    onChange() { changes++; },
+    onSubmit() { sent.push(input.value); },
+  });
   controller.setCommands([{ name: "/plan", description: "Plan" }, { name: "/plugin" }]);
   const type = value => { input.value = value; input.emit("input"); };
   const key = (value, options = {}) => {
@@ -39,7 +44,7 @@ function setup() {
     const handled = controller.handleKeydown(event);
     return { handled, prevented: event.prevented };
   };
-  return { input, menu: inner.children[0], controller, type, key, changes: () => changes };
+  return { input, menu: inner.children[0], controller, type, key, sent, changes: () => changes };
 }
 
 test("filters bare prefixes case-insensitively; arguments close the menu", () => {
@@ -81,6 +86,42 @@ test("exact Enter reaches send; partial Enter inserts; IME and Shift+Enter pass 
   assert.equal(input.value, "/p");
   assert.deepEqual(key("Enter"), { handled: true, prevented: true });
   assert.equal(input.value, "/plan ");
+});
+
+test("Enter and click submit the chosen no-argument command exactly once", () => {
+  const { menu, input, type, key, controller, sent } = setup();
+  controller.setCommands([
+    { name: "/compare", completion: "insert" },
+    { name: "/compact", kind: "session", completion: "submit" },
+    { name: "/status", kind: "session" },
+    { name: "/work:brief", completion: "submit" },
+  ]);
+  type("/comp");
+  key("ArrowDown");
+  assert.deepEqual(key("Enter"), { handled: true, prevented: true });
+  assert.deepEqual(sent, ["/compact"]);
+  assert.equal(menu.hidden, true);
+  type("/");
+  menu.querySelectorAll(".command-option")[2].emit("click");
+  assert.deepEqual(sent, ["/compact", "/status"]);
+  type("/work:b");
+  key("Enter");
+  assert.deepEqual(sent, ["/compact", "/status", "/work:brief"]);
+  type("/comp");
+  menu.querySelectorAll(".command-option")[0].emit("click");
+  assert.equal(input.value, "/compare ");
+  assert.equal(sent.length, 3);
+});
+
+test("Tab only inserts controls, IME and Shift+Enter never execute them", () => {
+  const { input, type, key, controller, sent } = setup();
+  controller.setCommands([{ name: "/status", kind: "session", completion: "submit" }]);
+  type("/STA");
+  key("Enter", { isComposing: true });
+  key("Enter", { shiftKey: true });
+  key("Tab");
+  assert.equal(input.value, "/status ");
+  assert.deepEqual(sent, []);
 });
 
 test("Escape dismissal resets on new hello metadata or new input", () => {

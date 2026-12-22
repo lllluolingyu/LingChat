@@ -10,10 +10,16 @@ export type Claim = {
 export type Me = {
   id: string;
   profile: string;
+  profile_id?: string;
   expires: number;
   today: boolean;
   inbox: boolean;
 };
+// A device stays paired across profile switches. Keep the last conversation
+// specific to its session store, and support older single-profile servers.
+export function sessionKey(me: Pick<Me, 'id' | 'profile_id'>): string {
+  return 'session.' + me.id + (me.profile_id ? '.' + me.profile_id : '');
+}
 export type Session = { id: string; title: string; message_count: number };
 export type Notice = {
   id: string;
@@ -127,8 +133,58 @@ export type Approval = {
   runner?: string;
   kind: string;
 };
+export type CommandHint = {
+  name: string;
+  description: string;
+  kind?: string;
+  argument_hint?: string;
+  completion?: 'insert' | 'submit';
+};
+
+export function runsOnSelection(command: CommandHint): boolean {
+  return (
+    command.completion === 'submit' ||
+    (command.completion == null && command.kind === 'session' && !command.argument_hint)
+  );
+}
+export type SessionStatus = {
+  model: string;
+  profile: string;
+  runtime: string;
+  session: string | null;
+  tokens: number;
+  max_tokens: number;
+  messages: number;
+  max_messages: number;
+  tools: number;
+  compact_tokens: number | null;
+  compact_messages: number | null;
+  input_tokens: number | null;
+  cached_tokens: number | null;
+  context_measured?: boolean | null;
+  session_input_tokens?: number | null;
+  session_cached_tokens?: number | null;
+  compaction_count?: number | null;
+  last_compact_seconds_ago?: number | null;
+  last_compact_before_tokens?: number | null;
+  last_compact_after_tokens?: number | null;
+};
+export type StatusReply = { text: string; data?: SessionStatus };
+export function commandHints(commands: CommandHint[], draft: string): CommandHint[] {
+  if (!/^\/[^\s]*$/.test(draft)) return [];
+  const prefix = draft.toLowerCase();
+  const matches = commands.filter((c) => c.name.startsWith(prefix));
+  const priority = (c: CommandHint) => {
+    if (c.name === prefix) return 2;
+    return c.name === '/status' || c.name === '/compact' ? 1 : 0;
+  };
+  return matches.sort((a, b) => priority(b) - priority(a)).slice(0, 3);
+}
 export type Frame = {
   type: string;
+  profile_id?: string;
+  commands?: CommandHint[];
+  status?: SessionStatus;
   text?: string;
   session?: string;
   running?: boolean;
@@ -145,6 +201,8 @@ export type Frame = {
   partial_content?: string;
 };
 export type Chat = {
+  status?: StatusReply;
+  checkingStatus: boolean;
   rows: Row[];
   partial: string;
   running: boolean;
@@ -152,6 +210,7 @@ export type Chat = {
   approvals: Approval[];
 };
 export const empty: Chat = {
+  checkingStatus: false,
   rows: [],
   partial: '',
   running: false,
@@ -182,7 +241,10 @@ export function reduce(chat: Chat, f: Frame): Chat {
     case 'monitor':
       return { ...history(f), running: true };
     case 'sent':
+      if (f.command === '/status') return { ...chat, running: true, checkingStatus: true };
       return { ...append('user', f.text!), running: true };
+    case 'dismiss_status':
+      return { ...chat, status: undefined };
     case 'text':
       return { ...chat, partial: chat.partial + (f.text ?? ''), tool: '' };
     case 'stream_retry':
@@ -193,8 +255,11 @@ export function reduce(chat: Chat, f: Frame): Chat {
       return { ...chat, tool: '' };
     case 'final': {
       const text = f.text || chat.partial;
+      if (f.command === '/status') {
+        return { ...chat, status: { text, data: f.status }, tool: '', partial: '' };
+      }
       return {
-        ...(text ? append('assistant', text) : chat),
+        ...(text ? append(f.command ? 'note' : 'assistant', text) : chat),
         partial: '',
         tool: '',
       };
@@ -231,7 +296,14 @@ export function reduce(chat: Chat, f: Frame): Chat {
         partial: '',
       };
     case 'turn_end':
-      return { ...chat, running: false, partial: '', tool: '', approvals: [] };
+      return {
+        ...chat,
+        running: false,
+        checkingStatus: false,
+        partial: '',
+        tool: '',
+        approvals: [],
+      };
     default:
       return chat;
   }

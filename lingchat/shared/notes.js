@@ -79,6 +79,12 @@ export function createNotes({ row, scrollToBottom, t = english } = {}) {
     const r = row("event");
     const note = document.createElement("div");
     note.className = `note ${kind}`;
+    if (kind === "control") {
+      note.setAttribute("role", "status");
+      note.style.whiteSpace = "pre-line";
+      note.style.lineHeight = "1.65";
+      note.style.fontVariantNumeric = "tabular-nums";
+    }
     const icon = NOTE_ICONS[kind];
     if (icon) {
       const ic = document.createElement("span");

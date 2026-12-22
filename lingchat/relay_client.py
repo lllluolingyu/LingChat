@@ -52,7 +52,7 @@ class RelayClient(EncryptedMobile):
 
     def _pin_address(self, db: sqlite3.Connection, pin: str) -> str:
         # Separate from registration and device credentials. Stable over
-        # restarts, scoped to this profile, workspace and relay authority.
+        # restarts and profile changes on this host and relay authority.
         db.execute(
             "CREATE TABLE IF NOT EXISTS relay_route (id INTEGER PRIMARY KEY, route TEXT NOT NULL)"
         )

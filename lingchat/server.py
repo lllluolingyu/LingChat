@@ -278,6 +278,15 @@ def create_app(
             return
         # Even a history-disabled profile can reattach while this server lives.
         sid = session if (session and is_session_id(session)) else new_session_id()
+        # A phone may reconnect with a session from the previous profile.
+        # Never create a new conversation under that other profile's ID.
+        if (
+            session == sid
+            and getattr(ws.state, "mobile", False)
+            and sid not in attached
+            and (store is None or store.get(sid) is None)
+        ):
+            sid = new_session_id()
         web_session = attached.get(sid)
         if sid in attached and (
             web_session is None or web_session.channel.viewer is not None

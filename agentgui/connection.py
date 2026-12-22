@@ -380,7 +380,12 @@ class ChatConnection:
             text = msg.get("text", "")
             if not isinstance(text, str):
                 raise ValueError("text must be a string")
+            control = not background and getattr(
+                self.backend, "session_command", lambda _: False
+            )(text)
             if kind == "edit":
+                if control:
+                    raise ValueError("Send session commands as a new message.")
                 seq = msg.get("seq")
                 if not self.backend.capabilities.edit_regenerate:
                     raise ValueError("this backend does not support edit/regenerate")
@@ -409,6 +414,13 @@ class ChatConnection:
                 for item in history[-1]["frames"]:
                     if item["type"] == "user":
                         item["text"] = text
+            elif control:
+                # A session control has no native user or assistant row.
+                self.seq = None
+                stream = self.backend.run_turn(
+                    UserTurn(text, validate_attachments(msg.get("attachments")))
+                )
+                history = display_turns(self.store.turns(self.session.id))
             else:
                 attachments = validate_attachments(msg.get("attachments"))
                 if not text.strip() and not attachments:
@@ -463,7 +475,7 @@ class ChatConnection:
             self.channel.begin({"turns": history})
             self.terminal = False
             self.transient = []
-            self.clock = TurnClock()
+            self.clock = None if control else TurnClock()
             self.idle.clear()
             self.turn_task = asyncio.create_task(
                 self.run(

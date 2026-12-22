@@ -116,7 +116,11 @@ async def check(browser, gui):
         "backend": "claude",
         "autonomy": "ask",
         "workspace": "/tmp",
-        "commands": [{"name": "/plan", "description": "Plan"}, {"name": "/plugin"}],
+        "commands": [
+            {"name": "/plan", "description": "Plan"},
+            {"name": "/plugin"},
+            {"name": "/status", "kind": "session", "completion": "submit"},
+        ],
         "limits": {"max_attachments": 1},
         "capabilities": {
             "images": True,
@@ -320,6 +324,37 @@ async def check(browser, gui):
     assert await page.locator('[data-view-key="tool:tool-5"].tool-card').evaluate(
         "e => e.open"
     )
+    assert abs(await page.locator("#messages").evaluate("e => e.scrollTop") - top) < 3
+    jump = page.locator("#jump-bottom")
+    await jump.wait_for()
+    assert await jump.evaluate("""el => {
+        const box = el.getBoundingClientRect();
+        return box.width === box.height && getComputedStyle(el).borderRadius === "50%";
+    }""")
+    rows = await page.locator("#thread .row").count()
+    await page.locator("#input").fill("/sta")
+    await page.locator("#input").press("Enter")
+    assert await page.evaluate("__sent.at(-1).text") == "/status"
+    await page.evaluate("""() => {
+        __emit({type: "final", command: "/status", status: {
+            model: "example", tokens: 12416, max_tokens: 128000,
+            compact_tokens: 108800, compact_messages: 170,
+            messages: 32, max_messages: 200, tools: 3,
+            input_tokens: 10000, cached_tokens: 0,
+            session_input_tokens: 100000, session_cached_tokens: 86000,
+            compaction_count: 2, last_compact_seconds_ago: 1080,
+            last_compact_before_tokens: 109000, last_compact_after_tokens: 14000
+        }});
+        __emit({type: "turn_end"});
+    }""")
+    card = page.locator("dialog.session-status")
+    await card.wait_for()
+    assert await card.locator(".sc-tick").evaluate("el => el.style.left") == "85%"
+    text = await card.inner_text()
+    assert all(value in text for value in ("0.0%", "86.0%", "109,000 → 14,000"))
+    await page.keyboard.press("Escape")
+    await card.wait_for(state="detached")
+    assert await page.locator("#thread .row").count() == rows
     assert abs(await page.locator("#messages").evaluate("e => e.scrollTop") - top) < 3
     if gui:
         await page.locator("#lang-toggle").click()

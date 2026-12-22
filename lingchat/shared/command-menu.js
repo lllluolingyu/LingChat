@@ -1,10 +1,17 @@
 // A focus-preserving combobox. The composer calls handleKeydown before send.
 const english = (key) => ({
   "composer.commands": "Commands",
+  "composer.run_command": "Run ↵",
   "composer.commands_keys": "↑↓ to choose · Tab to insert · Esc to close",
 })[key] || key;
 
-export function createCommandMenu({ inputEl, formEl, onChange, t = english }) {
+// Older servers mark the two argument-free controls as session commands.
+function runsOnSelection(command) {
+  return command.completion === "submit" ||
+    (command.completion == null && command.kind === "session" && !command.argument_hint);
+}
+
+export function createCommandMenu({ inputEl, formEl, onChange, onSubmit, t = english }) {
   let commandMetadata = [];
   let commandMatches = [];
   let commandActive = 0;
@@ -62,10 +69,10 @@ export function createCommandMenu({ inputEl, formEl, onChange, t = english }) {
       name.className = "command-name";
       name.textContent = command.name;
       line.appendChild(name);
-      if (command.argument_hint) {
+      if (command.argument_hint || runsOnSelection(command)) {
         const hint = document.createElement("span");
         hint.className = "command-hint";
-        hint.textContent = command.argument_hint;
+        hint.textContent = command.argument_hint || t("composer.run_command");
         line.appendChild(hint);
       }
       option.appendChild(line);
@@ -94,14 +101,17 @@ export function createCommandMenu({ inputEl, formEl, onChange, t = english }) {
     inputEl.setAttribute("aria-activedescendant", `command-option-${index}`);
   }
 
-  function acceptCommand(index = commandActive) {
+  function acceptCommand(index, insertOnly = false) {
     const command = commandMatches[index];
     if (!command) return;
-    inputEl.value = command.name + " ";
+    const run = !insertOnly && runsOnSelection(command);
+    inputEl.value = command.name + (run ? "" : " ");
+    commandDismissed = run;
     inputEl.focus();
     inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
-    updateCommandSuggestions(); // the trailing space closes the menu
+    updateCommandSuggestions();
     onChange();
+    if (run) onSubmit();
   }
 
   inputEl.addEventListener("input", () => {
@@ -119,11 +129,11 @@ export function createCommandMenu({ inputEl, formEl, onChange, t = english }) {
     switch (event.key) {
       case "ArrowDown": setCommandActive(commandActive >= last ? 0 : commandActive + 1); break;
       case "ArrowUp": setCommandActive(commandActive <= 0 ? last : commandActive - 1); break;
-      case "Tab": acceptCommand(); break;
+      case "Tab": acceptCommand(commandActive, true); break;
       case "Enter":
         if (event.shiftKey) return false;
         if (inputEl.value === commandMatches[commandActive]?.name) return false;
-        acceptCommand();
+        acceptCommand(commandActive);
         break;
       case "Escape":
         commandDismissed = true;

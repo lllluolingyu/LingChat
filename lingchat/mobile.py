@@ -109,6 +109,7 @@ def install_mobile(
     async def me(device: Device = Depends(paired)) -> dict[str, Any]:
         return {
             "profile": profile.name,
+            "profile_id": devices.profile_id,
             "id": device.id,
             "expires": device.expires,
             "inbox": bool(getattr(profile, "home", None)),
@@ -176,6 +177,7 @@ def install_mobile(
             await ws.close(code=4401)
             return
         ws.state.mobile = True
+        ws.state.mobile_profile_id = devices.profile_id
         devices.sockets[ws] = device.id
         try:
             async with asyncio.timeout(max(0, device.expires - time.time())):

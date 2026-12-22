@@ -2,6 +2,7 @@ import React, { useDeferredValue, useEffect, useRef, useReducer, useState } from
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
   Platform,
   ScrollView,
   Text,
@@ -11,6 +12,7 @@ import {
   KeyboardAvoidingView,
 } from 'react-native';
 import {
+  ArrowDown,
   ArrowUp,
   Square,
   History,
@@ -22,10 +24,14 @@ import {
 } from 'lucide-react-native';
 import { Action, Button, Mark, S, color } from './ui';
 import { MarkdownReply } from './MarkdownReply';
+import { StatusCard } from './StatusCard';
 import { ApiError, request } from './api';
 import { encryptedSocket, type ChatSocket } from './encrypted';
 import {
   empty,
+  commandHints,
+  runsOnSelection,
+  type CommandHint,
   reduce,
   socketOptions,
   channelTarget,
@@ -43,6 +49,8 @@ type Props = {
   change: (id: string | null) => void;
   showHistory: () => void;
   profile: string;
+  profileId?: string;
+  profileChanged: () => void;
   showDevice: () => void;
   draft: string;
   edit: (text: string) => void;
@@ -70,6 +78,8 @@ export function Chat({
   change,
   showHistory,
   profile,
+  profileId,
+  profileChanged,
   showDevice,
   draft,
   edit,
@@ -82,11 +92,13 @@ export function Chat({
   const [attempt, retry] = useReducer((n: number) => n + 1, 0);
   const [forking, setForking] = useState(false);
   const [notice, setNotice] = useState('');
+  const [commands, setCommands] = useState<CommandHint[]>([]);
   const [title, setTitle] = useState('');
   const socket = useRef<ChatSocket | null>(null);
   const current = useRef(session);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const bottom = useRef(true);
+  const [showJump, setShowJump] = useState(false);
 
   const sending = useRef(false);
   useEffect(() => {
@@ -117,7 +129,14 @@ export function Chat({
         }
         if (f.type === 'hello' && f.session) {
           clearTimeout(timer);
+          if (f.profile_id !== profileId) {
+            stopped = true;
+            ws.close();
+            profileChanged();
+            return;
+          }
           failures = 0;
+          setCommands(f.commands ?? []);
           current.current = f.session;
           remember(f.session);
           setTitle(f.title || 'New chat');
@@ -168,8 +187,10 @@ export function Chat({
       socket.current?.close();
       socket.current = null;
     };
-  }, [link, attempt, remember, expired, syncInbox]);
+  }, [link, attempt, remember, expired, syncInbox, profileId, profileChanged]);
   const ready = state === 'online';
+  const hints = ready && !chat.running ? commandHints(commands, draft) : [];
+  const runOnEnter = hints[0] && runsOnSelection(hints[0]);
   function send(data: object) {
     if (!ready || socket.current?.readyState !== WebSocket.OPEN) return false;
     try {
@@ -179,14 +200,20 @@ export function Chat({
       return false;
     }
   }
-  function submit() {
-    const text = draft.trim();
+  function submit(text: string) {
     if (!text || sending.current || !send({ type: 'user', text })) return;
     sending.current = true;
-    bottom.current = true;
+    const checking =
+      /^\/status(?:@[^\s]+)?(?:\s|$)/i.test(text) &&
+      commands.some((c) => c.name === '/status' && c.kind === 'session');
+    if (checking) Keyboard.dismiss();
+    else {
+      bottom.current = true;
+      setShowJump(false);
+    }
     edit('');
     setNotice('');
-    dispatch({ type: 'sent', text });
+    dispatch({ type: 'sent', text, command: checking ? '/status' : undefined });
   }
   function decide(prompt: Approval, approved: boolean) {
     if (send({ type: 'confirm_response', id: prompt.id, scope: 'once', approved }))
@@ -241,107 +268,167 @@ export function Chat({
         </Pressable>
         <Action label="New chat" icon={Plus} onPress={() => change(null)} />
       </View>
-      <ScrollView
-        ref={scroll}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        contentContainerStyle={[S.content, { gap: 13, paddingTop: 16 }]}
-        onScroll={({ nativeEvent: e }) => {
-          bottom.current =
-            e.contentSize.height - e.layoutMeasurement.height - e.contentOffset.y < 90;
-        }}
-        scrollEventThrottle={100}
-        onContentSizeChange={() => {
-          if (bottom.current) scroll.current?.scrollToEnd({ animated: false });
-        }}
-      >
-        {state === 'busy' ? (
-          <>
-            <Text style={S.h2}>This chat is in use</Text>
-            <Text style={S.body}>
-              Close the other viewer to continue here, or copy its saved messages into a
-              separate chat. The workspace stays shared.
-            </Text>
-            <Button label="Try again" icon={RefreshCw} onPress={retry} />
-            <Button
-              label="Continue in a copy"
-              busy={forking}
-              subtle
-              icon={Copy}
-              onPress={fork}
-            />
-          </>
-        ) : (
-          <>
-            {!chat.rows.length && ready && (
-              <>
-                <View style={S.spacer} />
-                <Mark size={36} />
-                <Text style={S.h2}>What’s on your mind?</Text>
-                <Text style={S.muted}>
-                  Your conversation runs on your computer.{'\n'}
-                  {serverLabel(link.origin)}
-                </Text>
-                <View style={S.spacer} />
-              </>
-            )}
-            {chat.rows.map((m, i) =>
-              m.role === 'user' ? (
-                <View
-                  key={i}
-                  style={{
-                    maxWidth: '91%',
-                    backgroundColor: '#EEE9E0',
-                    borderRadius: 17,
-                    borderBottomRightRadius: 4,
-                    padding: 13,
-                    alignSelf: 'flex-end',
-                  }}
-                >
-                  <Text selectable style={S.body}>
+      <View style={S.flex}>
+        <ScrollView
+          ref={scroll}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          contentContainerStyle={[S.content, { gap: 13, paddingTop: 16 }]}
+          onScroll={({ nativeEvent: e }) => {
+            const nearBottom =
+              e.contentSize.height - e.layoutMeasurement.height - e.contentOffset.y < 90;
+            if (nearBottom !== bottom.current) {
+              bottom.current = nearBottom;
+              setShowJump(!nearBottom);
+            }
+          }}
+          scrollEventThrottle={100}
+          onContentSizeChange={() => {
+            if (bottom.current) scroll.current?.scrollToEnd({ animated: false });
+          }}
+        >
+          {state === 'busy' ? (
+            <>
+              <Text style={S.h2}>This chat is in use</Text>
+              <Text style={S.body}>
+                Close the other viewer to continue here, or copy its saved messages into a
+                separate chat. The workspace stays shared.
+              </Text>
+              <Button label="Try again" icon={RefreshCw} onPress={retry} />
+              <Button
+                label="Continue in a copy"
+                busy={forking}
+                subtle
+                icon={Copy}
+                onPress={fork}
+              />
+            </>
+          ) : (
+            <>
+              {!chat.rows.length && ready && (
+                <>
+                  <View style={S.spacer} />
+                  <Mark size={36} />
+                  <Text style={S.h2}>What’s on your mind?</Text>
+                  <Text style={S.muted}>
+                    Your conversation runs on your computer.{'\n'}
+                    {serverLabel(link.origin)}
+                  </Text>
+                  <View style={S.spacer} />
+                </>
+              )}
+              {chat.rows.map((m, i) =>
+                m.role === 'user' ? (
+                  <View
+                    key={i}
+                    style={{
+                      maxWidth: '91%',
+                      backgroundColor: '#EEE9E0',
+                      borderRadius: 17,
+                      borderBottomRightRadius: 4,
+                      padding: 13,
+                      alignSelf: 'flex-end',
+                    }}
+                  >
+                    <Text selectable style={S.body}>
+                      {m.text}
+                    </Text>
+                  </View>
+                ) : m.role === 'note' ? (
+                  <Text key={i} selectable style={S.muted}>
                     {m.text}
                   </Text>
-                </View>
-              ) : m.role === 'note' ? (
-                <Text key={i} style={S.muted}>
-                  {m.text}
-                </Text>
-              ) : (
-                <MarkdownReply key={i} text={m.text} />
-              ),
-            )}
-            {!!chat.partial && !!partial && <MarkdownReply text={partial} />}
-            {chat.running && ready && !chat.approvals.length && (
-              <View style={S.row}>
-                <ActivityIndicator size="small" color={color.clay} />
-                <Text style={S.muted}>{chat.tool || 'Working…'}</Text>
-              </View>
-            )}
-            {ready &&
-              chat.approvals.map((a) => (
-                <View key={a.id} style={S.panel}>
-                  <View style={S.row}>
-                    <ShieldCheck color={color.clay} size={20} />
-                    <Text style={S.label}>REVIEW REQUEST</Text>
-                  </View>
-                  <Text selectable style={S.body}>
-                    {a.command}
+                ) : (
+                  <MarkdownReply key={i} text={m.text} />
+                ),
+              )}
+              {!!chat.partial && !!partial && <MarkdownReply text={partial} />}
+              {chat.running && !chat.checkingStatus && ready && !chat.approvals.length && (
+                <View style={S.row}>
+                  <ActivityIndicator size="small" color={color.clay} />
+                  <Text style={S.muted}>
+                    {chat.tool ||
+                      (chat.rows.at(-1)?.text === '/compact'
+                        ? 'Compacting context…'
+                        : 'Working…')}
                   </Text>
-                  {a.runner && <Text style={S.muted}>Runner · {a.runner}</Text>}
-                  <Button label="Allow once" onPress={() => decide(a, true)} />
-                  <Button label="Deny" subtle onPress={() => decide(a, false)} />
                 </View>
-              ))}
-            {state === 'connecting' && !chat.rows.length && (
-              <ActivityIndicator color={color.clay} />
-            )}
-            {state === 'offline' && (
-              <Button label="Retry now" icon={RefreshCw} subtle onPress={retry} />
-            )}
-            {!!notice && <Text style={S.alert}>{notice}</Text>}
-          </>
+              )}
+              {ready &&
+                chat.approvals.map((a) => (
+                  <View key={a.id} style={S.panel}>
+                    <View style={S.row}>
+                      <ShieldCheck color={color.clay} size={20} />
+                      <Text style={S.label}>REVIEW REQUEST</Text>
+                    </View>
+                    <Text selectable style={S.body}>
+                      {a.command}
+                    </Text>
+                    {a.runner && <Text style={S.muted}>Runner · {a.runner}</Text>}
+                    <Button label="Allow once" onPress={() => decide(a, true)} />
+                    <Button label="Deny" subtle onPress={() => decide(a, false)} />
+                  </View>
+                ))}
+              {state === 'connecting' && !chat.rows.length && (
+                <ActivityIndicator color={color.clay} />
+              )}
+              {state === 'offline' && (
+                <Button label="Retry now" icon={RefreshCw} subtle onPress={retry} />
+              )}
+              {!!notice && <Text style={S.alert}>{notice}</Text>}
+            </>
+          )}
+        </ScrollView>
+        {showJump && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Scroll to latest"
+            onPress={() => scroll.current?.scrollToEnd({ animated: true })}
+            style={({ pressed }) => ({
+              position: 'absolute',
+              bottom: 12,
+              alignSelf: 'center',
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+              borderWidth: 1,
+              borderColor: color.line,
+              backgroundColor: pressed ? color.tint : color.panel,
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 2px 10px rgba(40, 32, 20, 0.12)',
+            })}
+          >
+            <ArrowDown color={color.ink} size={19} />
+          </Pressable>
         )}
-      </ScrollView>
+      </View>
+      {hints.map((command) => (
+        <Pressable
+          key={command.name}
+          accessibilityRole="button"
+          accessibilityLabel={command.name + '. ' + command.description}
+          accessibilityHint={runsOnSelection(command) ? 'Run command' : 'Insert command'}
+          onPress={() => {
+            if (runsOnSelection(command)) submit(command.name);
+            else edit(command.name + ' ');
+          }}
+          style={({ pressed }) => [
+            S.row,
+            {
+              marginHorizontal: 18,
+              minHeight: 44,
+              opacity: pressed ? 0.55 : 1,
+            },
+          ]}
+        >
+          <Text style={[S.body, { color: color.clay, fontWeight: '600' }]}>{command.name}</Text>
+          <Text numberOfLines={1} style={[S.muted, S.flex]}>
+            {command.description}
+          </Text>
+          {runsOnSelection(command) && <Text style={S.muted}>Run ↵</Text>}
+        </Pressable>
+      ))}
       {state !== 'busy' && (
         <View
           style={[
@@ -363,6 +450,10 @@ export function Chat({
             maxLength={30000}
             value={draft}
             onChangeText={edit}
+            submitBehavior={runOnEnter ? 'submit' : 'newline'}
+            onSubmitEditing={({ nativeEvent }) => {
+              if (runOnEnter && nativeEvent.text === draft) submit(hints[0].name);
+            }}
             placeholder="Message LingChat…"
             placeholderTextColor={color.muted}
             accessibilityLabel="Message"
@@ -372,7 +463,7 @@ export function Chat({
             accessibilityRole="button"
             accessibilityLabel={chat.running ? 'Stop response' : 'Send message'}
             disabled={!ready || (!chat.running && !draft.trim())}
-            onPress={chat.running ? () => send({ type: 'stop' }) : submit}
+            onPress={chat.running ? () => send({ type: 'stop' }) : () => submit(draft.trim())}
             style={[
               S.icon,
               {
@@ -389,6 +480,9 @@ export function Chat({
             )}
           </Pressable>
         </View>
+      )}
+      {chat.status && (
+        <StatusCard reply={chat.status} close={() => dispatch({ type: 'dismiss_status' })} />
       )}
     </KeyboardAvoidingView>
   );

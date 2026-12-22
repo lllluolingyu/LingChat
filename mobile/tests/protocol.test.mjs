@@ -11,7 +11,75 @@ import {
   relayTarget,
   serverLabel,
   eventReminder,
+  sessionKey,
+  commandHints,
+  runsOnSelection,
 } from '../src/protocol.ts';
+
+test('only argument-free suggestions run on selection', () => {
+  const commands = [
+    { name: '/compare', completion: 'insert' },
+    { name: '/compact', kind: 'session', completion: 'submit' },
+    { name: '/status', kind: 'session' },
+    { name: '/plan' },
+    { name: '/work:hello', completion: 'submit' },
+  ];
+  for (const draft of ['/sta', '/COMPAc', '/work:h']) {
+    assert.equal(runsOnSelection(commandHints(commands, draft)[0]), true);
+  }
+  assert.equal(runsOnSelection(commandHints(commands, '/compare')[0]), false);
+  assert.equal(runsOnSelection(commandHints(commands, '/pl')[0]), false);
+  assert.deepEqual(commandHints(commands, '/sta more'), []);
+});
+
+test('session controls are discoverable and plain status replies open a card', () => {
+  const commands = ['/plan', '/today', '/status', '/compact'].map((name) => ({
+    name,
+    description: '',
+  }));
+  assert.deepEqual(
+    commandHints(commands, '/').map((c) => c.name),
+    ['/status', '/compact', '/plan'],
+  );
+  assert.equal(commandHints(commands, '/CO')[0].name, '/compact');
+  assert.deepEqual(commandHints(commands, '/compact '), []);
+  assert.deepEqual(commandHints(commands, 'hello /'), []);
+  const sent = reduce(empty, { type: 'sent', command: '/status', text: '/status' });
+  const shown = reduce(sent, { type: 'final', command: '/status', text: 'Context' });
+  assert.equal(shown.status.text, 'Context');
+  assert.equal(shown.rows, empty.rows);
+  assert.equal(reduce(shown, { type: 'hello', history: { messages: [] } }).status, undefined);
+});
+
+test('the status card survives turn_end, dismisses independently and leaves the chat intact', () => {
+  const chat = { ...empty, rows: [{ role: 'assistant', text: 'Hello' }] };
+  const status = {
+    tokens: 41752,
+    max_tokens: 128000,
+    input_tokens: 39739,
+    cached_tokens: 39082,
+  };
+  const shown = reduce(
+    reduce(chat, { type: 'final', command: '/status', text: 'usage', status }),
+    { type: 'turn_end' },
+  );
+  assert.deepEqual(shown.status.data, status);
+  const closed = reduce(shown, { type: 'dismiss_status' });
+  assert.equal(closed.status, undefined);
+  assert.equal(closed.rows, chat.rows);
+  assert.deepEqual(
+    reduce(closed, { type: 'final', command: '/compact', text: 'Done' }).rows.at(-1),
+    { role: 'note', text: 'Done' },
+  );
+});
+
+test('session selection is separate for every profile on a paired host', () => {
+  const id = 'a'.repeat(32);
+  assert.equal(sessionKey({ id }), 'session.' + id);
+  const daily = sessionKey({ id, profile_id: 'b'.repeat(64) });
+  assert.notEqual(daily, sessionKey({ id, profile_id: 'c'.repeat(64) }));
+  assert.notEqual(daily, sessionKey({ id: 'd'.repeat(32), profile_id: 'b'.repeat(64) }));
+});
 
 const origin = 'https://home.example:8443';
 const ticket = 'a'.repeat(43);

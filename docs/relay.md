@@ -18,8 +18,9 @@ traffic. It keeps its routing table in memory. Only the computer runs
 LingCore and checks device access. The relay cannot serve requests when the
 computer sleeps.
 
-This gives a paired phone access to the selected profile's history and tools.
-Choose a limited profile such as Daily. The desktop UI and device management
+Paired phones have access to the active profile's history and tools, including
+profiles you later switch to on this computer and relay. Review **Devices**
+before exposing additional capabilities. The desktop UI and device management
 remain local. This is a remote for LingChat, with no general desktop or
 network forwarding.
 
@@ -211,15 +212,15 @@ private. The relay carries only the LingChat mobile protocol.
 | Certificate check fails | Check the certificate address, full chain, system clock and renewal timer. Use the same IP or DNS name for both clients. Keep certificate verification enabled. |
 | Health check fails | Test the VPS loopback health URL, inspect the relay journal and run `sudo nginx -t`. Check provider and host firewall rules. |
 | Relay offline with a healthy public endpoint | Verify that Nginx forwards the WebSocket upgrade without redirects. Check outbound TCP 443 from home. LingChat retries with delays up to 30 seconds. |
-| Registration declined | Check that the private key files match, have mode 0600 and only one LingChat process is registering the same profile. |
+| Registration declined | Check that the private key files match, have mode 0600 and only one LingChat process on this computer is registering the same relay route. |
 | Phone cannot connect | Check **Online** on the desktop, update the mobile app, check the phone's internet access and reopen the chat. Check recent messages before resending an interrupted request. |
 | A phone is lost | Revoke its device ID under **Devices** on the computer. This closes active chats. Review any work already started and scheduled reminders separately. |
 
-- Grants last 90 days. Changing the model, reasoning effort or the model's
-  HTTP/WebSocket transport keeps the same relay route, server identity and
-  paired devices. Changing the relay address, workspace, provider or tool
-  permissions can require fresh pairing. On upgrade, start with the
-  [currently paired settings](../mobile/README.md#manage-access) once.
+- Grants last 90 days. Switching profiles, workspaces, models or providers
+  keeps the same relay route, server identity, paired devices and revocations.
+  Changing the relay address or resetting the computer's private device
+  state requires pairing for that destination. Devices paired only under the
+  old profile-specific scope need to [pair again](../mobile/README.md#manage-access).
 - To rotate the registration key, generate a new file with `--init-key`,
   securely transfer and install it with the same ownership and permissions,
   then restart the relay and LingChat with matching files. Rotation controls

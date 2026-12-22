@@ -1,6 +1,7 @@
 """Pair the local owner browser and a separate HTTPS phone via actual ASGI routes."""
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from lingchat.__main__ import main
-from lingchat.devices import Devices, digest, mobile_origin
+from lingchat.devices import Devices, mobile_origin
 from lingchat.server import create_app
 from tests.test_auth import FakeLLM, _drain_until, _write_profile
 
@@ -204,7 +205,7 @@ def test_restart_and_revocation(tmp_path):
             assert phone["Authorization"][7:].encode() not in file.read_bytes()
     changed = _write_profile(tmp_path, ["task_list"])
     with client(tmp_path, changed) as c:
-        assert c.get(API + "/me", headers=phone).status_code == 401
+        assert c.get(API + "/me", headers=phone).json()["id"] == ident
     with client(tmp_path, origin="https://different.example") as c:
         assert (
             c.get(
@@ -241,63 +242,50 @@ def test_restart_and_revocation(tmp_path):
         assert c.get(API + "/me", headers=other).status_code == 401
 
 
-def legacy_path(state, origin, workspace, profile):
-    scope = [
-        origin,
-        str(profile._source_dir),
-        workspace,
-        profile.model_dump(mode="json"),
+def test_phone_commands_are_transient_and_stored_transcript_stays_intact(tmp_path):
+    turns = [
+        {"text": "first reply " * 100},
+        {"text": "second"},
+        {"text": "summary"},
+        {"text": "next"},
     ]
-    return state / f"devices-{digest(json.dumps(scope, sort_keys=True))}.sqlite3"
+    with client(tmp_path, turns=turns) as c:
+        _, phone = pair(c)
+        with c.websocket_connect(WS, headers=phone) as ws:
+            hello = ws.receive_json()
+            assert {"/status", "/compact"} <= {m["name"] for m in hello["commands"]}
+
+            def send(text):
+                ws.send_json({"type": "user", "text": text})
+                frames = _drain_until(ws, "turn_end")
+                return next(m for m in frames if m["type"] == "final")
+
+            result = send("/status")
+            assert result["command"] == "/status"
+            assert result["status"]["profile"] == "test"
+            assert result["status"]["messages"] == 0
+            assert result["status"]["input_tokens"] is None
+            assert "unchanged" in send("/compact")["text"]
+            assert c.get(API + "/sessions", headers=phone).json()["sessions"] == []
+            assert send("first")["text"].startswith("first reply")
+            assert send("latest")["text"] == "second"
+            result = send("/compact")
+            assert result["command"] == "/compact" and "Summarized 2" in result["text"]
+            result = send("/status")
+            assert "3 / 40 messages" in result["text"]
+            assert result["status"]["messages"] == 3
+            assert send("continue")["text"] == "next"
+            rows = c.get(API + "/sessions", headers=phone).json()["sessions"]
+            assert rows[0]["message_count"] == 6
 
 
-@pytest.mark.parametrize("revoked_on_websocket", [False, True])
-def test_siwc_transport_upgrade_respects_revocation(
-    tmp_path, monkeypatch, revoked_on_websocket
-):
-    previous = AgentProfile.load(_write_profile(tmp_path, []))
-    previous.llm = LLMCfg(backend="openai-siwc", model="first")
-    current = previous.model_copy(deep=True)
-    current.llm.transport = "websocket"
-    with monkeypatch.context() as patch:
-        patch.setattr("lingchat.devices._registry_path", legacy_path)
-        with client(tmp_path, previous) as c:
-            _, phone = pair(c)
-        if revoked_on_websocket:
-            with client(tmp_path, current) as c:
-                ident, _ = pair(c)
-                assert (
-                    c.delete("/api/devices/" + ident, headers=OWNER).status_code == 200
-                )
-
-    for config in (current, previous):
-        with client(tmp_path, config) as c:
-            expected = 401 if revoked_on_websocket else 200
-            assert c.get(API + "/me", headers=phone).status_code == expected
-
-
-def test_upgrade_preserves_only_current_pairing_across_model_changes(
-    tmp_path, monkeypatch
-):
+def test_model_and_transport_changes_keep_pairing_and_revocation(tmp_path):
     profile = AgentProfile.load(_write_profile(tmp_path, []))
-    profile.llm = LLMCfg(backend="openai-siwc", model="first")
-    current = profile.model_copy(deep=True)
-    current.llm.transport = "websocket"
-
-    # Before the upgrade each transport had its own independently approved phone.
-    with monkeypatch.context() as patch:
-        patch.setattr("lingchat.devices._registry_path", legacy_path)
-        with client(tmp_path, profile) as c:
-            _, old = pair(c)
-        with client(tmp_path, current) as c:
-            ident, phone = pair(c)
-            original = c.get(API + "/me", headers=phone).json()
-
-    with client(tmp_path, current) as c:
-        assert c.get(API + "/me", headers=phone).json() == original
-        assert c.get(API + "/me", headers=old).status_code == 401
-
-    changed = current.model_copy(deep=True)
+    profile.llm = LLMCfg(backend="openai-siwc", model="first", transport="http")
+    with client(tmp_path, profile) as c:
+        ident, phone = pair(c)
+        original = c.get(API + "/me", headers=phone).json()
+    changed = profile.model_copy(deep=True)
     changed.llm = LLMCfg(
         backend="openai-siwc",
         model="second",
@@ -305,19 +293,14 @@ def test_upgrade_preserves_only_current_pairing_across_model_changes(
         send_session_id=True,
         sampling={"reasoning": {"effort": "xhigh"}},
     )
-    for config in (changed, profile):
-        with client(tmp_path, config) as c:
-            assert c.get(API + "/me", headers=phone).json() == original
-            assert c.get(API + "/me", headers=old).status_code == 401
     with client(tmp_path, changed) as c:
+        assert c.get(API + "/me", headers=phone).json() == original
         assert c.delete("/api/devices/" + ident, headers=OWNER).status_code == 200
-    for config in (profile, current):
-        with client(tmp_path, config) as c:
-            assert c.get(API + "/me", headers=phone).status_code == 401
-            assert c.get(API + "/me", headers=old).status_code == 401
+    with client(tmp_path, profile) as c:
+        assert c.get(API + "/me", headers=phone).status_code == 401
 
 
-def test_pairing_keeps_profile_workspace_provider_and_permissions_separate(tmp_path):
+def test_pairing_depends_only_on_host_and_address(tmp_path):
     profile = AgentProfile.load(_write_profile(tmp_path, []))
     profile.llm = LLMCfg(backend="openai-siwc", model="first")
     state = tmp_path / "devices"
@@ -332,12 +315,60 @@ def test_pairing_keeps_profile_workspace_provider_and_permissions_separate(tmp_p
     ):
         changed = profile.model_copy(deep=True)
         setattr(changed, field, value)
-        assert Devices(ORIGIN, changed, state).path != registry
+        assert Devices(ORIGIN, changed, state).path == registry
 
     profile.llm = LLMCfg(model="first", base_url="https://one.example/v1")
     registry = Devices(ORIGIN, profile, state).path
     profile.llm.base_url = "https://two.example/v1"
-    assert Devices(ORIGIN, profile, state).path != registry
+    assert Devices(ORIGIN, profile, state).path == registry
+    assert Devices(ORIGIN, profile, tmp_path / "other-host").path != registry
+    assert Devices("https://other.example", profile, state).path != registry
+
+
+def test_switch_profile_keeps_grant_and_separates_sessions(tmp_path):
+    first = _write_profile(tmp_path, [])
+    other = tmp_path / "other"
+    other.mkdir()
+    second = _write_profile(other, ["task_list"])
+    with client(tmp_path, first) as c:
+        ident, phone = pair(c)
+        info = c.get(API + "/me", headers=phone).json()
+        with c.websocket_connect(WS, headers=phone) as ws:
+            sid = ws.receive_json()["session"]
+            ws.send_json({"type": "user", "text": "First profile"})
+            _drain_until(ws, "turn_end")
+    with client(tmp_path, second) as c:
+        changed = c.get(API + "/me", headers=phone).json()
+        assert changed["id"] == ident
+        # Even identically named profiles have separate session selections.
+        assert changed["profile"] == info["profile"]
+        assert changed["profile_id"] != info["profile_id"]
+        assert c.get(API + "/sessions", headers=phone).json()["sessions"] == []
+        with c.websocket_connect(WS + "?session=" + sid, headers=phone) as ws:
+            greeting = ws.receive_json()
+            assert greeting["profile_id"] == changed["profile_id"]
+            assert greeting["session"] != sid
+        assert c.delete("/api/devices/" + ident, headers=OWNER).status_code == 200
+    with client(tmp_path, first) as c:
+        assert c.get(API + "/me", headers=phone).status_code == 401
+
+
+def test_existing_host_mapping_is_authoritative(tmp_path):
+    profile = AgentProfile.load(_write_profile(tmp_path, []))
+    state = tmp_path / "devices"
+    devices = Devices(ORIGIN, profile, state)
+    registry = "e" * 64
+    original = state / f"devices-{registry}.sqlite3"
+    devices.path.rename(original)
+    with sqlite3.connect(state / "device-scopes.sqlite3") as db:
+        db.execute("UPDATE hosts SET registry=?", (registry,))
+    with client(tmp_path, profile) as c:
+        ident, phone = pair(c)
+    profile.name = "another"
+    assert Devices(ORIGIN, profile, state).path == original
+    with client(tmp_path, profile) as c:
+        assert c.get(API + "/me", headers=phone).json()["id"] == ident
+    assert not devices.path.exists()
 
 
 def test_pairing_scope_index_stays_private(tmp_path):

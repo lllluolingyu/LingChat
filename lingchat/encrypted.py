@@ -49,7 +49,7 @@ class EncryptedMobile(ABC):
     def _pin_address(self, db: sqlite3.Connection, pin: str) -> str: ...
 
     def _identity(self, db: sqlite3.Connection) -> str:
-        # The existing private, per-profile device database is outside the
+        # The private device database for this host and address is outside the
         # agent workspace. Keep the pin stable across restarts.
         db.execute(
             "CREATE TABLE IF NOT EXISTS wifi_identity (id INTEGER PRIMARY KEY, secret BLOB NOT NULL)"

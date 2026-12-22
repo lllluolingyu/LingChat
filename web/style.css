@@ -1194,6 +1194,8 @@ main#messages {
   position: sticky;
   bottom: 10px;
   align-self: center;
+  flex: none;
+  padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;

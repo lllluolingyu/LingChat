@@ -302,6 +302,7 @@ async function fetchHistory(id, gen) {
 
 function renderReplayEvent(event) {
   if (event.type === "compact") {
+    for (const usage of event.usage || []) recordUsage(usage);
     addNote("compact", compactNote(event));
     return;
   }

@@ -8,6 +8,7 @@
 
 import { createAttachmentQueue } from "/shared/attachments.js";
 import { createCommandMenu } from "/shared/command-menu.js";
+import { createStatusCard } from "/shared/status-card.js";
 import { createHomeInbox } from "/shared/home-inbox.js";
 import {
   LANG_NAMES,
@@ -106,6 +107,7 @@ let connected = false;
 let turnActive = false;
 let transcriptSyncing = false;
 let transcriptSyncGeneration = 0;
+let commandNote = null;
 let forkActive = false;
 let currentCapabilities = {};
 // The last "hello", kept so a language change can relabel the chrome it set
@@ -159,9 +161,11 @@ function reloadTranscript(note = null) {
 }
 
 // --- slash-command menu -----------------------------------------------------
+const statusCard = createStatusCard(focusInput);
 const commands = createCommandMenu({
   inputEl,
   formEl,
+  onSubmit: send,
   onChange() {
     autosize();
     updateSendState();
@@ -183,9 +187,11 @@ function handle(msg) {
       else hideTyping();
       break;
     case "hello": {
+      commandNote = null;
       selectInbox(msg.home_inbox ? `/api/sessions/${encodeURIComponent(msg.session)}/home/inbox` : null);
       updateLimits(msg.limits);
       commands.setCommands(msg.commands);
+      statusCard.reset(msg.commands);
       identity = msg;
       busySession = null;
       const agentName = msg.agent || msg.backend || t("thread.the_agent");
@@ -244,6 +250,7 @@ function handle(msg) {
       setAgentIdentity("", "");
       inputEl.placeholder = t("composer.placeholder");
       commands.setCommands([]);
+      statusCard.reset([]);
       currentCapabilities = {};
       setCapabilities({edit_regenerate: false, fork: false, fork_at_message: false});
       $("fork-chat").hidden = true;
@@ -320,6 +327,15 @@ function handle(msg) {
       reloadTranscript();
       break;
     case "final":
+      if (statusCard.accept(msg)) {
+        hideTyping();
+        break;
+      }
+      if (msg.command) {
+        commandNote = { kind: "control", text: msg.content ?? msg.text };
+        hideTyping();
+        break;
+      }
       // Streamed text already rendered; ensure a bubble exists if Final
       // arrived without prior deltas.
       if (isStreaming()) finalizeAgentMessage(msg.content ?? msg.text ?? undefined);
@@ -330,8 +346,10 @@ function handle(msg) {
       finalizeAgentMessage();
       hideTyping();
       setTurnActive(false);
+      if (statusCard.finish()) break;
       resetConfirms();
-      reloadTranscript();
+      reloadTranscript(commandNote);
+      commandNote = null;
       break;
     case "error":
       if (isStreaming()) finalizeAgentMessage(msg.partial_content);
@@ -409,16 +427,19 @@ function send() {
   const batch = attachments.items;
   if (!wsSend({ type: "user", text, attachments: batch })) return;
 
-  addUserMessage(text, batch);
-  finalizeAgentMessage();
-  stickToBottom();
+  const checking = statusCard.begin(text);
+  if (!checking) {
+    addUserMessage(text, batch);
+    finalizeAgentMessage();
+    stickToBottom();
+  }
   inputEl.value = "";
   commands.update();
   attachments.reset();
   autosize();
   updateSendState();
   setTurnActive(true);
-  showTyping();
+  if (!checking) showTyping();
 }
 
 stopEl.addEventListener("click", () => {

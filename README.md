@@ -210,8 +210,8 @@ UIs share the accounting and rendering (`lingchat/shared/usage.js`,
 
 ## Install and run
 
-Use LingCore 0.7.4 with LingChat 0.7.4 for inbox actions and the macOS
-Superagent store fix. This checkout supports Python 3.11 or newer and
+Use LingCore 0.7.5 with LingChat 0.7.5 for session commands and the full
+status card. This checkout supports Python 3.11 or newer and
 LingCore 0.7.3 or later in the 0.7 series
 (`lingcore>=0.7.3,<0.8.0`). A packaged installation resolves the compatible core
 automatically:
@@ -267,6 +267,21 @@ text degradation for a model without native PDF support requires the optional
 `lingcore[pdf]` extra.
 
 ## Sessions
+
+On a LingCore server with session controls, type `/` in the composer and
+choose `/status` or `/compact`. Both work across profiles. Click a suggestion
+marked **Run ↵** or press Enter while it is selected to run it immediately.
+Tab only inserts the command. Suggestions that accept arguments leave the
+composer open for editing. `/status` opens a separate card with the model,
+estimated context usage and room until automatic compaction. The card compares
+the latest measured chat input with the token-weighted cache hit rate for the
+whole session. It also shows the compaction count and the time and token
+change of the latest compaction.
+Press **Esc**, click **×** or click outside the card to return to the composer.
+The card stays out of the transcript and uses no model requests. `/compact` can
+make billed summary requests to shorten the model context. It preserves the
+stored transcript. Send each command on its own. The server marks these
+transient results with a `command` field in the `final` frame.
 
 Conversations persist through lingcore's session store (`sessions.db` in the
 profile directory — see LingCore invariant 14). The sidebar lists stored
@@ -390,8 +405,10 @@ browser's launch token in a header. The [mobile API](mobile/README.md)
 uses separate, revocable credentials inside a Noise channel or over HTTPS and WSS.
 In [relay mode](docs/relay.md), the phone pins the computer's public key
 and encrypts requests end to end. The relay handles routing and can see
-connection metadata. Pair only trusted
-phones with a profile whose history and tools you want to share.
+connection metadata. Pairing follows the computer and mobile address across
+profile switches. A paired phone can use the active profile's history and
+tools. [Review device access](mobile/README.md#manage-access) before switching
+profiles. Revoking a phone there applies across all profiles at that address.
 
 ## Protocol
 

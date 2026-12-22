@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 from urllib.parse import quote
 
@@ -106,8 +107,6 @@ def _event_to_msg(event: AgentEvent) -> dict[str, Any]:
         case ToolProgress(call_id, payload):
             return {"type": "tool_progress", "id": call_id, "payload": payload}
         case DelegatedUsageReported(records):
-            from dataclasses import asdict
-
             return {"type": "delegated_usage", "records": [asdict(r) for r in records]}
         case ToolCallStarted(call):
             # call.id / call_id let the browser pair a result with its exact
@@ -161,6 +160,11 @@ def _event_to_msg(event: AgentEvent) -> dict[str, Any]:
         case TurnCancelled(reason):
             return {"type": "cancelled", "reason": reason}
         case Final(content):
+            if command := getattr(event, "command", None):
+                payload = {"type": "final", "text": content, "command": command}
+                if status := getattr(event, "status", None):
+                    payload["status"] = asdict(status)
+                return payload
             return {"type": "final", "text": content}
         case Error(message, finish_reason, partial_content):
             return {
@@ -244,9 +248,11 @@ def _stored_event_to_display(event: SessionEvent) -> dict[str, Any] | None:
             for value in values
         ):
             return None
+        usage = [_usage_msg(u) for u in getattr(event, "manual_usage", ())]
         return {
             **base,
             "type": "compact",
+            **({"usage": usage} if usage else {}),
             **dict(zip(keys, values, strict=True)),
         }
     if event.kind == "skill_state":

@@ -34,6 +34,7 @@ import {
   type Session,
   timeline,
   serverLabel,
+  sessionKey,
   eventReminder,
 } from './protocol';
 import { Brand, Button, S, Section, color } from './ui';
@@ -43,6 +44,8 @@ import { Chat } from './Chat';
 type Page = 'today' | 'chat' | 'inbox' | 'history' | 'device';
 export default function App() {
   const [link, setLink] = useState<Link | null>();
+  const [profileVisit, setProfileVisit] = useState(0);
+  const profileChanged = useCallback(() => setProfileVisit((v) => v + 1), []);
   const [problem, setProblem] = useState(false);
   const read = useCallback(() => {
     setProblem(false);
@@ -76,7 +79,12 @@ export default function App() {
             )}
           </View>
         ) : link ? (
-          <Remote link={link} forget={forget} />
+          <Remote
+            key={profileVisit}
+            link={link}
+            forget={forget}
+            profileChanged={profileChanged}
+          />
         ) : (
           <Pair paired={setLink} />
         )}
@@ -85,7 +93,15 @@ export default function App() {
   );
 }
 
-function Remote({ link, forget }: { link: Link; forget: () => Promise<void> }) {
+function Remote({
+  link,
+  forget,
+  profileChanged,
+}: {
+  link: Link;
+  forget: () => Promise<void>;
+  profileChanged: () => void;
+}) {
   const [me, setMe] = useState<Me>();
   const [active, setActive] = useState(AppState.currentState !== 'background');
   const [page, setPage] = useState<Page>('today');
@@ -117,7 +133,7 @@ function Remote({ link, forget }: { link: Link; forget: () => Promise<void> }) {
     (id: string) => {
       if (!me) return;
       current.current = id;
-      void SecureStore.setItemAsync('session.' + me.id, id).catch(() => {});
+      void SecureStore.setItemAsync(sessionKey(me), id).catch(() => {});
     },
     [me],
   );
@@ -145,9 +161,14 @@ function Remote({ link, forget }: { link: Link; forget: () => Promise<void> }) {
       setLoading(pulled ? 'pull' : 'auto');
       setError('');
       try {
+        if (me && page !== 'chat') {
+          const activeProfile = await request<Me>(link, '/me');
+          if (n !== generation.current) return;
+          if (sessionKey(activeProfile) !== sessionKey(me)) return profileChanged();
+        }
         if (!me) {
           const info = await request<Me>(link, '/me');
-          const last = await SecureStore.getItemAsync('session.' + info.id).catch(() => null);
+          const last = await SecureStore.getItemAsync(sessionKey(info)).catch(() => null);
           if (n !== generation.current) return;
           current.current = last && /^[a-f0-9]{32}$/.test(last) ? last : null;
           if (!info.today) setPage('chat');
@@ -174,7 +195,7 @@ function Remote({ link, forget }: { link: Link; forget: () => Promise<void> }) {
         if (n === generation.current) setLoading(undefined);
       }
     },
-    [link, me, page, expired],
+    [link, me, page, expired, profileChanged],
   );
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
@@ -287,6 +308,8 @@ function Remote({ link, forget }: { link: Link; forget: () => Promise<void> }) {
             edit={edit}
             showHistory={() => setPage('history')}
             profile={me.profile}
+            profileId={me.profile_id}
+            profileChanged={profileChanged}
             showDevice={() => setPage('device')}
             expired={expired}
             syncInbox={syncInbox}
@@ -325,6 +348,9 @@ function Remote({ link, forget }: { link: Link; forget: () => Promise<void> }) {
                     <Text style={S.muted}>Device · {me.id.slice(0, 6)}</Text>
                     <Text style={S.muted}>
                       Access expires {new Date(me.expires * 1000).toLocaleDateString()}
+                    </Text>
+                    <Text style={S.muted}>
+                      Pairing covers all profiles on this computer at this address.
                     </Text>
                   </>
                 )}

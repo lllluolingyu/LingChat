@@ -75,6 +75,7 @@ const STRINGS = {
   "composer.placeholder_named": { en: "Message {name}…", zh: "给 {name} 发消息…" },
   "composer.jump_latest": { en: "Scroll to latest", zh: "回到最新消息" },
   "composer.commands": { en: "Commands", zh: "命令" },
+  "composer.run_command": { en: "Run ↵", zh: "执行 ↵" },
   "composer.commands_keys": {
     en: "↑↓ to choose · Tab to insert · Esc to close",
     zh: "↑↓ 选择 · Tab 插入 · Esc 关闭",

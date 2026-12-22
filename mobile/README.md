@@ -149,11 +149,29 @@ The invitation expires after two minutes, accepts one claim, and is replaced
 when you generate another. The matching number alone cannot authorize access.
 The phone must redeem a separate one-time secret after local approval.
 
+## Check or shorten a conversation
+
+In Chat, type `/` to see commands available on your computer. Tap a suggestion
+marked **Run ↵** to run it immediately. Return runs the first suggestion when
+it has that label. Other suggestions leave room to type arguments.
+`/status` opens a card without a model request. It shows the current model,
+how many tokens or messages remain until automatic compaction, the latest
+and session-wide cache hit rates, and the number of compactions. The last
+compaction includes its age and the context size before and after.
+Tap **×** or outside the card to close it. Android also supports the system
+Back button. The card stays out of the transcript. `/compact` summarizes
+older messages when enough history exists. It may use billed model requests.
+The full saved chat stays in History. Both commands work in all profiles on
+a server with session controls. While reading earlier messages, tap the
+round down arrow above the composer to return to the latest reply.
+
 ## Manage access
 
-Approval grants access to that profile's chat history and tools for **90 days**.
-Use a limited profile such as Daily. A shell-enabled profile can run commands
-on your computer. Phone approvals apply to one action at a time.
+Approval pairs this phone with this computer at this mobile address for **90 days**.
+The phone can use the history and tools of **any profile you serve there**.
+Each profile controls its own tool permissions. A shell-enabled profile can run
+commands on your computer. Review **Devices** and revoke unwanted phones before
+switching to a more powerful profile. Action confirmations still apply individually.
 
 The phone saves its bearer credential in
 [Expo SecureStore](https://docs.expo.dev/versions/latest/sdk/securestore/).
@@ -171,18 +189,15 @@ over HTTPS and WSS in proxy mode. Treat them as private like any
 - To disconnect from the phone, tap the profile name and **Unpair this phone**.
   If offline, **Forget locally** removes only the phone's copy. Revoke the
   device on the computer as well.
-- You can change the model, reasoning effort or HTTP/WebSocket transport
-  and restart LingChat without pairing again. These changes keep the same
-  device list, expiration dates and revocations. Pending invitations expire
-  on restart.
-- The phone's connection address, profile, workspace, tool permissions and
-  configured provider, endpoint and account still determine access. Changing
-  these settings can require a new pairing. Revoke old devices before switching
-  profiles, since returning to an earlier profile can restore its active grants.
-- When upgrading, start LingChat once before changing models. LingChat keeps
-  the current device list and server identity. If Daily switches SIWC to
-  WebSocket during the upgrade and has no WebSocket device list yet, LingChat
-  uses the matching HTTP list. It never merges separate lists.
+- Switching profile, workspace, provider, model, account or transport keeps
+  the same device list, expiration dates and revocations. Revocation applies
+  across profiles. Pending invitations expire on restart. The phone remembers
+  the last conversation separately for each profile and workspace.
+- Changing the relay address, direct address or HTTPS origin, moving to
+  another computer or resetting its private device state requires pairing
+  for that destination.
+- If you previously used profile-specific pairing, pair once under the new
+  host-wide scope. Profile-specific device lists are not imported.
 
 ## Development checks
 

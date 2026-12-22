@@ -7,7 +7,7 @@ import asyncio
 import copy
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +34,12 @@ from lingcore.events import (
 )
 from lingcore.message import UserInput
 from lingcore.plugins.commands import CommandCatalog
-from lingcore.sessions import SessionStore, new_session_id, open_store
+from lingcore.sessions import (
+    CompactionEventPayload,
+    SessionStore,
+    new_session_id,
+    open_store,
+)
 from lingcore.todos import todos_from_payload
 from lingcore.tools.builtin.shell import allowlist_pattern_for
 from lingcore.usage import turn_stats_from_payload
@@ -116,6 +121,14 @@ def event_frame(event: Any) -> Frame:
                 attachments=attachment_payloads(result.attachments),
             )
         case Final(content):
+            if command := getattr(event, "command", None):
+                status = getattr(event, "status", None)
+                return frame(
+                    "final",
+                    content=content,
+                    command=command,
+                    **({"status": asdict(status)} if status else {}),
+                )
             return frame("final", content=content)
         case Error(message, finish_reason, partial_content):
             return frame(
@@ -332,6 +345,9 @@ class LingCoreBackend(BackendBase):
     def commands_metadata(self) -> list[dict[str, str]]:
         return getattr(self.agent, "commands", CommandCatalog()).metadata()
 
+    def session_command(self, text: str) -> bool:
+        return bool(getattr(self.agent, "session_command", lambda _: None)(text))
+
     async def run_turn(self, inp: UserTurn) -> AsyncIterator[Frame]:
         assert self.agent
         catalog = getattr(self.agent, "commands", CommandCatalog())
@@ -463,6 +479,23 @@ class LingCoreBackend(BackendBase):
             for event in events:
                 if event.message_seq != record.seq:
                     continue
+                if event.kind == "compaction":
+                    frames.extend(
+                        event_frame(UsageReported(u, u.purpose)).to_wire()
+                        for u in getattr(event, "manual_usage", ())
+                    )
+                    # Replay the same short notice, never the stored summary.
+                    try:
+                        summary = CompactionEventPayload.model_validate(event.payload)
+                    except ValueError:
+                        continue
+                    compact = Compacted(
+                        summary.summarized_messages,
+                        summary.before_tokens,
+                        summary.after_tokens,
+                    )
+                    frames.append(event_frame(compact).to_wire())
+                    continue
                 if event.kind == "todo_state":
                     todos = todos_from_payload(event.payload)
                     if todos is not None:
@@ -479,7 +512,7 @@ class LingCoreBackend(BackendBase):
                     stats = turn_stats_from_payload(event.payload)
                     if stats is not None:
                         frames.extend(
-                            event_frame(UsageReported(usage)).to_wire()
+                            event_frame(UsageReported(usage, usage.purpose)).to_wire()
                             for usage in stats.usage
                         )
                         if stats.delegated:

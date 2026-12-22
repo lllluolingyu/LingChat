@@ -188,6 +188,11 @@ def _announce(app: FastAPI, args: argparse.Namespace) -> None:
     if token:
         url = f"{url}?token={token}"
     print(f"LingChat: open {url}")
+    if args.mobile_origin or args.mobile_relay or args.mobile_wifi:
+        print(
+            "  Paired phones can use every profile served at this mobile address. "
+            "Review access in Devices before switching profiles."
+        )
     if args.mobile_origin:
         print(
             "  Pair a phone from Devices in the local browser. Keep the mobile HTTPS proxy private."
