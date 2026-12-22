@@ -5,6 +5,25 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-22
+
+### Changed
+
+- Phone pairing now follows the computer and mobile address across profiles,
+  workspaces and model settings. Each profile remembers its last chat.
+  Devices using the previous profile-specific pairing need to pair once
+  again. Review **Devices** before serving a profile with more powerful tools.
+- The mobile app has smaller Today and chat headers, responsive Markdown
+  tables and a round button to jump to the latest reply. The same button
+  stays round in long browser conversations.
+
+### Added
+
+- With LingCore 0.7.5, LingChat, AgentGUI and the mobile app support
+  `/compact` and a dismissible `/status` card with context headroom,
+  last-input and session cache hit rates, and compaction history.
+  Picking a command marked **Run ↵** runs it immediately.
+
 ## [0.7.4] - 2026-12-20
 
 ### Added
@@ -444,7 +463,8 @@ Notable user-facing LingChat changes are documented here. The project follows
 - The initial untagged browser frontend streamed LingCore responses over
   WebSocket and prompted for tool confirmation.
 
-[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.7.4...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.7.5...HEAD
+[0.7.5]: https://github.com/lllluolingyu/LingChat/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/lllluolingyu/LingChat/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/lllluolingyu/LingChat/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/lllluolingyu/LingChat/compare/v0.7.1...v0.7.2

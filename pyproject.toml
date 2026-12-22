@@ -1,6 +1,6 @@
 [project]
 name = "lingchat"
-version = "0.7.4"
+version = "0.7.5"
 description = "Web UI front-end for LingCore agents"
 readme = "README.md"
 license = "LicenseRef-MITNC-1.0"
