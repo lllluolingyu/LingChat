@@ -23,10 +23,18 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Scan a one-time pairing code from your LingChat computer.",
+          "cameraPermission": "Scan a pairing code or take a photo to attach to a chat.",
           "microphonePermission": false,
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Choose photos to attach to a chat.",
+          "cameraPermission": "Scan a pairing code or take a photo to attach to a chat.",
+          "microphonePermission": false
         }
       ],
       ["expo-secure-store", { "faceIDPermission": false }]

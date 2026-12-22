@@ -22,12 +22,12 @@ from lingchat.mobile import API
 _CHUNK = 60_000
 _LIMIT = 16 * 1024 * 1024
 _REQUEST = re.compile(
-    r"/(?:claim|exchange|me|today|inbox|sessions(?:/[a-f0-9]{32}/fork)?|ws)"
+    r"/(?:claim|exchange|me|bootstrap|today|inbox|sessions(?:/[a-f0-9]{32}/fork)?|ws)"
 )
 
 
 class EncryptedMobile(ABC):
-    """One WebSocket per request or chat. Only accept credentials after Noise IK."""
+    """An encrypted stream or standalone pairing request. Only accept credentials after Noise IK."""
 
     address: str
     label: str
@@ -71,7 +71,11 @@ class EncryptedMobile(ABC):
                 await channel.handshake(self._key)
                 request = json.loads(await channel.read(65535))
                 scope, body = self._scope(request)
-            if scope["type"] == "websocket":
+            if request.get("mux") == 1:
+                from lingchat.mobile_stream import serve_stream
+
+                await serve_stream(self, channel, request)
+            elif scope["type"] == "websocket":
                 await self.app(scope, channel.receive, channel.send)
             else:
                 await channel.http(self.app, scope, body)
@@ -154,7 +158,14 @@ class _Channel:
                 final = bytes([i + _CHUNK >= len(data)])
                 await self.ws.send(self.noise.encrypt(final + data[i : i + _CHUNK]))
 
-    async def http(self, app: FastAPI, scope: Scope, body: bytes) -> None:
+    async def packet(self, data: dict[str, Any]) -> None:
+        await self.write(
+            json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+        )
+
+    async def http(
+        self, app: FastAPI, scope: Scope, body: bytes, ident: int | None = None
+    ) -> int:
         status = 500
 
         async def receive() -> Message:
@@ -167,14 +178,13 @@ class _Channel:
             elif event["type"] == "http.response.body":
                 if event.get("more_body"):
                     raise ValueError
-                await self.write(
-                    json.dumps(
-                        {"status": status, "data": json.loads(event["body"])},
-                        ensure_ascii=False,
-                    ).encode()
-                )
+                reply = {"status": status, "data": json.loads(event["body"])}
+                if ident is not None:
+                    reply["id"] = ident
+                await self.packet(reply)
 
         await app(scope, receive, send)
+        return status
 
     async def receive(self) -> Message:
         if not self._connected:

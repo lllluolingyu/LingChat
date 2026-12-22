@@ -242,6 +242,79 @@ def test_restart_and_revocation(tmp_path):
         assert c.get(API + "/me", headers=other).status_code == 401
 
 
+def test_phone_offers_no_fork_for_unsaved_chats(tmp_path: Path) -> None:
+    profile = AgentProfile.load(_write_profile(tmp_path, []))
+    profile.sessions.enabled = False
+    with client(tmp_path, profile) as c:
+        _, phone = pair(c)
+        with c.websocket_connect(WS, headers=phone) as ws:
+            sid = ws.receive_json()["session"]
+            url = WS + "?session=" + sid
+            ws.send_json({"type": "user", "text": "Hi"})
+            final = next(
+                f for f in _drain_until(ws, "turn_end") if f["type"] == "final"
+            )
+            assert "seq" not in final
+            with c.websocket_connect(url, headers=phone) as other:
+                busy = other.receive_json()
+                assert busy["type"] == "session_busy" and not busy["can_fork"]
+        with c.websocket_connect(url, headers=phone) as ws:
+            rows = ws.receive_json()["history"]["messages"]
+            assert rows[-1] == {"role": "assistant", "text": "hello"}
+
+
+def test_mobile_attachment_and_reply_boundaries(tmp_path: Path) -> None:
+    call = ToolCall(id="test", name="agenda_read", arguments={})
+    turns = [
+        {"text": "Checking", "tool_calls": [call]},
+        {"text": "First"},
+        {"text": "Second"},
+    ]
+    profile = initialize_profile("daily", destination=tmp_path / "daily")
+    with client(tmp_path, profile, turns=turns) as c:
+        _, phone = pair(c)
+        with c.websocket_connect(WS, headers=phone) as ws:
+            sid = ws.receive_json()["session"]
+            upload = {
+                "type": "user",
+                "text": "",
+                "attachments": [{"name": "a.txt", "data": "!"}],
+            }
+            ws.send_json(upload)
+            assert [f["type"] for f in _drain_until(ws, "turn_end")] == [
+                "error",
+                "turn_end",
+            ]
+            ws.send_json({**upload, "attachments": [{"name": "a.txt", "data": "SGk="}]})
+            frames = _drain_until(ws, "turn_end")
+            assert frames[0]["type"] == "upload_accepted"
+            final = next(f for f in frames if f["type"] == "final")
+            assert final["seq"] == 3
+            ws.send_json({"type": "user", "text": "Continue"})
+            _drain_until(ws, "turn_end")
+            url = f"{API}/sessions/{sid}/fork"
+            for invalid in (True, -1, "3"):
+                assert (
+                    c.post(
+                        url, headers=phone, json={"through_seq": invalid}
+                    ).status_code
+                    == 422
+                )
+            branch = c.post(
+                url, headers=phone, json={"through_seq": final["seq"]}
+            ).json()
+            assert branch["message_count"] == 4
+            assert c.post(url, headers=phone).json()["message_count"] == 6
+        with c.websocket_connect(WS + "?session=" + branch["id"], headers=phone) as ws:
+            rows = ws.receive_json()["history"]["messages"]
+            assert [r["text"] for r in rows] == ["", "Checking", "First"]
+            assert rows[0]["attachments"] == [
+                {"kind": "text", "size": 2, "name": "a.txt"}
+            ]
+            assert "seq" not in rows[1]
+            assert rows[2]["seq"] == 3
+
+
 def test_phone_commands_are_transient_and_stored_transcript_stays_intact(tmp_path):
     turns = [
         {"text": "first reply " * 100},

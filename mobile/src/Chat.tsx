@@ -1,4 +1,11 @@
-import React, { useDeferredValue, useEffect, useRef, useReducer, useState } from 'react';
+import React, {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useRef,
+  useReducer,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -13,6 +20,8 @@ import {
 } from 'react-native';
 import {
   ArrowDown,
+  Paperclip,
+  X,
   ArrowUp,
   Square,
   History,
@@ -23,10 +32,17 @@ import {
   RefreshCw,
 } from 'lucide-react-native';
 import { Action, Button, Mark, S, color } from './ui';
+import { AttachmentTray } from './AttachmentTray';
+import { MessageRow } from './MessageRow';
+import { AttachmentError, maxFiles, uploadFrame } from './attachments';
+import { readFile, type Attachments } from './useAttachments';
 import { MarkdownReply } from './MarkdownReply';
 import { StatusCard } from './StatusCard';
 import { ApiError, request } from './api';
-import { encryptedSocket, type ChatSocket } from './encrypted';
+import type { ChatSocket } from './encrypted';
+import { connection, disconnect } from './connection';
+import type { ChatCache } from './chat-cache';
+import type { Timings } from './timings';
 import {
   empty,
   commandHints,
@@ -43,6 +59,8 @@ import {
 } from './protocol';
 
 type Props = {
+  cache: ChatCache;
+  timings: Timings;
   link: Link;
   session: string | null;
   remember: (id: string) => void;
@@ -53,6 +71,7 @@ type Props = {
   profileChanged: () => void;
   showDevice: () => void;
   draft: string;
+  attachments: Attachments;
   edit: (text: string) => void;
   expired: () => void;
   syncInbox: () => void;
@@ -64,14 +83,15 @@ type NativeSocket = new (
   options: { headers: Record<string, string> },
 ) => WebSocket;
 
-function openSocket(link: Link, session: string | null): ChatSocket {
-  if (channelTarget(link.origin))
-    return encryptedSocket(link, { method: 'WS', path: '/ws', session });
+function openSocket(link: Link, session: string | null, cursor?: string): ChatSocket {
+  if (channelTarget(link.origin)) return connection(link).chat(session, cursor);
   const { url, headers } = socketOptions(link, session);
   return new (WebSocket as unknown as NativeSocket)(url, [], { headers });
 }
 
 export function Chat({
+  cache,
+  timings,
   link,
   session,
   remember,
@@ -82,15 +102,28 @@ export function Chat({
   profileChanged,
   showDevice,
   draft,
+  attachments,
   edit,
   expired,
   syncInbox,
 }: Props) {
-  const [chat, dispatch] = useReducer(reduce, empty);
+  const [chat, dispatch] = useReducer(reduce, session, (id) => ({
+    ...empty,
+    rows: cache.get(id)?.visible ?? [],
+  }));
   const partial = useDeferredValue(chat.partial);
   const [state, setState] = useState<Status>('connecting');
   const [attempt, retry] = useReducer((n: number) => n + 1, 0);
   const [forking, setForking] = useState(false);
+  const [canForkBusy, setCanForkBusy] = useState(false);
+  const [showSources, setShowSources] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const pendingUpload = useRef<(() => void) | null>(null);
+  const { files, picking } = attachments;
+  const navigate = useRef(change);
+  useEffect(() => {
+    navigate.current = change;
+  }, [change]);
   const [notice, setNotice] = useState('');
   const [commands, setCommands] = useState<CommandHint[]>([]);
   const [title, setTitle] = useState('');
@@ -99,6 +132,9 @@ export function Chat({
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const bottom = useRef(true);
   const [showJump, setShowJump] = useState(false);
+  function followLatest() {
+    if (bottom.current) scroll.current?.scrollToEnd({ animated: false });
+  }
 
   const sending = useRef(false);
   useEffect(() => {
@@ -109,10 +145,15 @@ export function Chat({
     function connect() {
       if (stopped) return;
       setState('connecting');
-      const ws = openSocket(link, current.current);
+      const started = performance.now();
+      const cursor = cache.get(current.current)?.cursor;
+      const ws = openSocket(link, current.current, cursor);
       socket.current = ws;
       let busy = false;
-      timer = setTimeout(() => ws.close(), 20000);
+      timer = setTimeout(() => {
+        if (channelTarget(link.origin)) disconnect(link);
+        else ws.close();
+      }, 20000);
       ws.onmessage = (event) => {
         if (stopped || ws !== socket.current) return;
         let f: Frame & { title?: string };
@@ -121,9 +162,16 @@ export function Chat({
         } catch {
           return;
         }
+        if (f.type === 'upload_accepted') {
+          pendingUpload.current?.();
+          pendingUpload.current = null;
+          setUploading(false);
+          return;
+        }
         if (f.type === 'session_busy') {
           busy = true;
           clearTimeout(timer);
+          setCanForkBusy(f.can_fork !== false);
           setState('busy');
           return;
         }
@@ -135,6 +183,14 @@ export function Chat({
             profileChanged();
             return;
           }
+          try {
+            f = cache.merge(f);
+          } catch {
+            ws.close();
+            return;
+          }
+          if (!f.session) return;
+          timings.record(cursor && f.history?.offset ? 'Chat sync' : 'Chat', started);
           failures = 0;
           setCommands(f.commands ?? []);
           current.current = f.session;
@@ -143,6 +199,8 @@ export function Chat({
           setState('online');
           sending.current = !!f.running;
         } else if (f.type === 'turn_end') {
+          pendingUpload.current = null;
+          setUploading(false);
           sending.current = false;
           syncInbox();
         } else if (f.type === 'turn_busy') {
@@ -161,21 +219,28 @@ export function Chat({
       ws.onclose = async (e) => {
         clearTimeout(timer);
         if (stopped || busy || ws !== socket.current) return;
+        if (pendingUpload.current) {
+          pendingUpload.current = null;
+          setUploading(false);
+          setNotice('Upload interrupted. Check the conversation before sending again.');
+        }
         setState('offline');
         if (e.code === 4401) {
           expired();
           return;
         }
-        // Some native stacks hide the HTTP status of a refused upgrade.
-        try {
-          await request(link, '/me');
-        } catch (err) {
-          if (stopped) return;
-          if (err instanceof ApiError && err.status === 401) {
-            expired();
-            return;
+        // Noise authenticates the close packet. Only native HTTPS needs
+        // an extra credential check after an ambiguous transport close.
+        if (!channelTarget(link.origin))
+          try {
+            await request(link, '/me');
+          } catch (err) {
+            if (stopped) return;
+            if (err instanceof ApiError && err.status === 401) {
+              expired();
+              return;
+            }
           }
-        }
         if (!stopped) reconnect = setTimeout(connect, Math.min(15000, 1000 * 2 ** failures++));
       };
     }
@@ -187,22 +252,41 @@ export function Chat({
       socket.current?.close();
       socket.current = null;
     };
-  }, [link, attempt, remember, expired, syncInbox, profileId, profileChanged]);
+  }, [cache, timings, link, attempt, remember, expired, syncInbox, profileId, profileChanged]);
+  useEffect(() => {
+    if (!uploading) return;
+    // A lost receipt must never trigger an automatic resend or lock the composer.
+    const timer = setTimeout(() => {
+      if (!pendingUpload.current) return;
+      if (channelTarget(link.origin)) disconnect(link);
+      else socket.current?.close();
+    }, 90_000);
+    return () => clearTimeout(timer);
+  }, [link, uploading]);
   const ready = state === 'online';
-  const hints = ready && !chat.running ? commandHints(commands, draft) : [];
+  useEffect(() => {
+    if (ready && !chat.running) cache.display(current.current, chat.rows);
+  }, [cache, ready, chat.rows, chat.running]);
+  const canAttach = !uploading && !picking && !forking && files.length < maxFiles;
+  const canSubmit =
+    ready && !picking && !uploading && !forking && (!!draft.trim() || !!files.length);
+  const hints =
+    ready && !chat.running && !files.length && !picking && !forking
+      ? commandHints(commands, draft)
+      : [];
   const runOnEnter = hints[0] && runsOnSelection(hints[0]);
   function send(data: object) {
     if (!ready || socket.current?.readyState !== WebSocket.OPEN) return false;
     try {
-      socket.current.send(JSON.stringify(data));
+      if (socket.current.sendFrame) socket.current.sendFrame(data);
+      else socket.current.send(JSON.stringify(data));
       return true;
     } catch {
       return false;
     }
   }
-  function submit(text: string) {
-    if (!text || sending.current || !send({ type: 'user', text })) return;
-    sending.current = true;
+  function submitted(text: string) {
+    setShowSources(false);
     const checking =
       /^\/status(?:@[^\s]+)?(?:\s|$)/i.test(text) &&
       commands.some((c) => c.name === '/status' && c.kind === 'session');
@@ -213,28 +297,84 @@ export function Chat({
     }
     edit('');
     setNotice('');
-    dispatch({ type: 'sent', text, command: checking ? '/status' : undefined });
+    dispatch({
+      type: 'sent',
+      text,
+      command: checking ? '/status' : undefined,
+      attachments: files,
+    });
+    if (files.length) attachments.replace([]);
+  }
+  async function submit(text: string) {
+    const ws = socket.current;
+    if (!canSubmit || !ws || sending.current) return;
+    if (!files.length) {
+      if (!text || !send({ type: 'user', text })) return;
+      sending.current = true;
+      submitted(text);
+      return;
+    }
+    if (
+      commands.some(
+        (c) => c.kind === 'session' && c.name === text.split(/[@\s]/)[0].toLowerCase(),
+      )
+    ) {
+      Alert.alert('Send this command without attachments.');
+      return;
+    }
+    sending.current = true;
+    setShowSources(false);
+    setUploading(true);
+    const accept = () => submitted(text);
+    pendingUpload.current = accept;
+    try {
+      const frame = await uploadFrame(text, files, readFile);
+      if (ws !== socket.current || pendingUpload.current !== accept) return;
+      if (!send(frame)) throw Error();
+    } catch (error) {
+      if (pendingUpload.current !== accept) return;
+      pendingUpload.current = null;
+      sending.current = false;
+      setUploading(false);
+      Alert.alert(
+        'Could not send',
+        error instanceof AttachmentError
+          ? error.message
+          : 'Check the connection and try again.',
+      );
+    }
   }
   function decide(prompt: Approval, approved: boolean) {
     if (send({ type: 'confirm_response', id: prompt.id, scope: 'once', approved }))
       dispatch({ type: 'answered', id: prompt.id });
   }
-  async function fork() {
-    if (!current.current) return;
-    setForking(true);
-    try {
-      const copy = await request<Session>(
-        link,
-        '/sessions/' + current.current + '/fork',
-        'POST',
-      );
-      change(copy.id);
-    } catch (err) {
-      Alert.alert('Cannot copy yet', 'Wait for the active turn to finish, then try again.');
-    } finally {
-      setForking(false);
-    }
-  }
+  const fork = useCallback(
+    async (seq?: number) => {
+      const ws = socket.current;
+      if (!current.current || !ws || forking || (seq !== undefined && sending.current)) return;
+      setForking(true);
+      try {
+        const copy = await request<Session>(
+          link,
+          '/sessions/' + current.current + '/fork',
+          'POST',
+          seq === undefined ? undefined : { through_seq: seq },
+        );
+        if (socket.current === ws) navigate.current(copy.id);
+      } catch (err) {
+        if (socket.current === ws)
+          Alert.alert(
+            'Could not fork chat',
+            err instanceof ApiError && err.status === 409
+              ? 'Wait for the active turn to finish or reopen the conversation.'
+              : 'Check the connection and try again.',
+          );
+      } finally {
+        setForking(false);
+      }
+    },
+    [link, forking],
+  );
   return (
     <KeyboardAvoidingView
       style={S.flex}
@@ -283,25 +423,27 @@ export function Chat({
             }
           }}
           scrollEventThrottle={100}
-          onContentSizeChange={() => {
-            if (bottom.current) scroll.current?.scrollToEnd({ animated: false });
-          }}
+          onLayout={followLatest}
+          onContentSizeChange={followLatest}
         >
           {state === 'busy' ? (
             <>
               <Text style={S.h2}>This chat is in use</Text>
               <Text style={S.body}>
-                Close the other viewer to continue here, or copy its saved messages into a
-                separate chat. The workspace stays shared.
+                {canForkBusy
+                  ? 'Close the other viewer to continue here, or copy its saved messages into a separate chat. The workspace stays shared.'
+                  : 'Close the other viewer to continue here.'}
               </Text>
               <Button label="Try again" icon={RefreshCw} onPress={retry} />
-              <Button
-                label="Continue in a copy"
-                busy={forking}
-                subtle
-                icon={Copy}
-                onPress={fork}
-              />
+              {canForkBusy && (
+                <Button
+                  label="Continue in a copy"
+                  busy={forking}
+                  subtle
+                  icon={Copy}
+                  onPress={() => fork()}
+                />
+              )}
             </>
           ) : (
             <>
@@ -317,31 +459,14 @@ export function Chat({
                   <View style={S.spacer} />
                 </>
               )}
-              {chat.rows.map((m, i) =>
-                m.role === 'user' ? (
-                  <View
-                    key={i}
-                    style={{
-                      maxWidth: '91%',
-                      backgroundColor: '#EEE9E0',
-                      borderRadius: 17,
-                      borderBottomRightRadius: 4,
-                      padding: 13,
-                      alignSelf: 'flex-end',
-                    }}
-                  >
-                    <Text selectable style={S.body}>
-                      {m.text}
-                    </Text>
-                  </View>
-                ) : m.role === 'note' ? (
-                  <Text key={i} selectable style={S.muted}>
-                    {m.text}
-                  </Text>
-                ) : (
-                  <MarkdownReply key={i} text={m.text} />
-                ),
-              )}
+              {chat.rows.map((m, i) => (
+                <MessageRow
+                  key={i}
+                  row={m}
+                  fork={fork}
+                  enabled={ready && !chat.running && !forking && !uploading && !picking}
+                />
+              ))}
               {!!chat.partial && !!partial && <MarkdownReply text={partial} />}
               {chat.running && !chat.checkingStatus && ready && !chat.approvals.length && (
                 <View style={S.row}>
@@ -430,6 +555,17 @@ export function Chat({
         </Pressable>
       ))}
       {state !== 'busy' && (
+        <AttachmentTray
+          attachments={attachments}
+          uploading={uploading}
+          open={showSources && canAttach}
+          select={(source) => {
+            setShowSources(false);
+            void attachments.pick(source);
+          }}
+        />
+      )}
+      {state !== 'busy' && (
         <View
           style={[
             S.row,
@@ -441,11 +577,22 @@ export function Chat({
               borderWidth: 1,
               borderRadius: 23,
               padding: 5,
-              paddingLeft: 15,
+              gap: 4,
             },
           ]}
         >
+          <Action
+            label={showSources ? 'Close attachments' : 'Attach a photo or file'}
+            icon={showSources ? X : Paperclip}
+            disabled={!canAttach}
+            onPress={() => {
+              Keyboard.dismiss();
+              setShowSources(!showSources);
+            }}
+          />
           <TextInput
+            editable={!uploading}
+            onFocus={() => setShowSources(false)}
             multiline
             maxLength={30000}
             value={draft}
@@ -462,14 +609,14 @@ export function Chat({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={chat.running ? 'Stop response' : 'Send message'}
-            disabled={!ready || (!chat.running && !draft.trim())}
+            disabled={chat.running ? !ready : !canSubmit}
             onPress={chat.running ? () => send({ type: 'stop' }) : () => submit(draft.trim())}
             style={[
               S.icon,
               {
                 borderRadius: 22,
                 backgroundColor: color.clay,
-                opacity: ready && (chat.running || draft.trim()) ? 1 : 0.4,
+                opacity: (chat.running ? ready : canSubmit) ? 1 : 0.4,
               },
             ]}
           >

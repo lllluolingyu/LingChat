@@ -9,7 +9,7 @@ const LIMIT = 16 * 1024 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-type Request = {
+export type Request = {
   path: string;
   method: string;
   session?: string | null;
@@ -18,9 +18,15 @@ type Request = {
 export type ChatSocket = Pick<
   WebSocket,
   'onmessage' | 'onclose' | 'onerror' | 'readyState' | 'close' | 'send'
->;
+> & { sendFrame?: (frame: object) => void };
 
 export function encryptedSocket(link: Link, request: Request): ChatSocket {
+  return openChannel(link, (channel) =>
+    channel.send(JSON.stringify({ ...request, token: link.token })),
+  );
+}
+
+export function openChannel(link: Link, ready: (channel: ChatSocket) => void): ChatSocket {
   const target = channelTarget(link.origin);
   if (!target || !validLink(link)) throw new Error('Invalid connection.');
   const pin = Uint8Array.from(target.pin.match(/../g)!, (h) => parseInt(h, 16));
@@ -93,7 +99,7 @@ export function encryptedSocket(link: Link, request: Request): ChatSocket {
         if (data.length !== 48 || noise.recv(data).length || !noise.complete) throw new Error();
         rx = new Cipher(noise.rx);
         tx = new Cipher(noise.tx);
-        channel.send(JSON.stringify({ ...request, token: link.token }));
+        ready(channel);
         return;
       }
       const record = rx.decrypt(data);

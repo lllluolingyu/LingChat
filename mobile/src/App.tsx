@@ -40,12 +40,29 @@ import {
 import { Brand, Button, S, Section, color } from './ui';
 import Pair from './Pair';
 import { Chat } from './Chat';
+import { useAttachments } from './useAttachments';
+import type { DraftFile } from './attachments';
+import { disconnect as closeTransport } from './connection';
+import { ChatCache } from './chat-cache';
+import { Timings } from './timings';
+import { Connecting, Diagnostics } from './Diagnostics';
+import { updatePreview } from './preview';
+
+type Bootstrap = {
+  me: Me;
+  today?: Agenda;
+  inbox?: Inbox;
+  unavailable: string[];
+};
 
 type Page = 'today' | 'chat' | 'inbox' | 'history' | 'device';
 export default function App() {
   const [link, setLink] = useState<Link | null>();
   const [profileVisit, setProfileVisit] = useState(0);
-  const profileChanged = useCallback(() => setProfileVisit((v) => v + 1), []);
+  const profileChanged = useCallback(() => {
+    void updatePreview();
+    setProfileVisit((v) => v + 1);
+  }, []);
   const [problem, setProblem] = useState(false);
   const read = useCallback(() => {
     setProblem(false);
@@ -81,6 +98,7 @@ export default function App() {
         ) : link ? (
           <Remote
             key={profileVisit}
+            preview={profileVisit === 0}
             link={link}
             forget={forget}
             profileChanged={profileChanged}
@@ -94,15 +112,20 @@ export default function App() {
 }
 
 function Remote({
+  preview,
   link,
   forget,
   profileChanged,
 }: {
+  preview: boolean;
   link: Link;
   forget: () => Promise<void>;
   profileChanged: () => void;
 }) {
   const [me, setMe] = useState<Me>();
+  const [cache] = useState(() => new ChatCache());
+  const [timings] = useState(() => new Timings());
+  const identity = useRef<Me | undefined>(undefined);
   const [active, setActive] = useState(AppState.currentState !== 'background');
   const [page, setPage] = useState<Page>('today');
   const [data, setData] = useState<Agenda>();
@@ -116,7 +139,8 @@ function Remote({
   const [draft, edit] = useState('');
   const [visit, setVisit] = useState(0);
   const current = useRef<string | null>(null);
-  const drafts = useRef(new Map<string | null, string>());
+  const attachments = useAttachments();
+  const drafts = useRef(new Map<string, { text: string; files: DraftFile[] }>());
   const generation = useRef(0);
   const lastInbox = useRef(0);
   const expiredOnce = useRef(false);
@@ -138,9 +162,15 @@ function Remote({
     [me],
   );
   const switchChat = (id: string | null) => {
-    drafts.current.set(current.current, draft);
+    if (current.current) {
+      if (draft || attachments.files.length)
+        drafts.current.set(current.current, { text: draft, files: attachments.files });
+      else drafts.current.delete(current.current);
+    }
     current.current = id;
-    edit(id ? (drafts.current.get(id) ?? '') : '');
+    const saved = id ? drafts.current.get(id) : undefined;
+    edit(saved?.text ?? '');
+    attachments.replace(saved?.files ?? []);
     setVisit((v) => v + 1);
     setPage('chat');
   };
@@ -148,44 +178,69 @@ function Remote({
     if (!me?.inbox) return;
     const n = ++lastInbox.current;
     try {
-      const result = await request<Inbox>(link, '/inbox');
+      const result = await request<Inbox & { profile_id?: string }>(link, '/inbox');
+      if (result.profile_id !== me.profile_id) return profileChanged();
       if (n === lastInbox.current) setInbox(result);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) expired();
     }
-  }, [link, me, expired]);
+  }, [link, me, expired, profileChanged]);
 
   const refresh = useCallback(
     async (pulled = false) => {
+      if (page === 'chat') {
+        setLoading(undefined);
+        return;
+      }
       const n = ++generation.current;
+      const known = identity.current;
+      const started = performance.now();
       setLoading(pulled ? 'pull' : 'auto');
       setError('');
       try {
-        if (me && page !== 'chat') {
-          const activeProfile = await request<Me>(link, '/me');
+        if (!known || page === 'today') {
+          const num = ++lastInbox.current;
+          const initial = await request<Bootstrap>(link, '/bootstrap');
           if (n !== generation.current) return;
-          if (sessionKey(activeProfile) !== sessionKey(me)) return profileChanged();
-        }
-        if (!me) {
-          const info = await request<Me>(link, '/me');
-          const last = await SecureStore.getItemAsync(sessionKey(info)).catch(() => null);
-          if (n !== generation.current) return;
-          current.current = last && /^[a-f0-9]{32}$/.test(last) ? last : null;
-          if (!info.today) setPage('chat');
-          setMe(info);
-        } else if (page === 'today') {
-          const agenda = await request<Agenda>(link, '/today');
-          if (n === generation.current) setData(agenda);
+          const info = initial.me;
+          if (known && sessionKey(info) !== sessionKey(known)) return profileChanged();
+          if (!known) {
+            const last = await SecureStore.getItemAsync(sessionKey(info)).catch(() => null);
+            if (n !== generation.current) return;
+            current.current = last && /^[a-f0-9]{32}$/.test(last) ? last : null;
+            identity.current = info;
+            setMe(info);
+            if (!info.today) setPage('chat');
+          }
+          void updatePreview(link, info, initial.today);
+          if (initial.today) setData(initial.today);
+          if (!info.today || initial.today)
+            timings.record(known ? 'Today' : 'Startup', started);
+          if (initial.inbox && num === lastInbox.current) setInbox(initial.inbox);
+          if (initial.unavailable.length)
+            setError('Could not refresh ' + initial.unavailable.join(', ') + '.');
         } else if (page === 'inbox') {
           const num = ++lastInbox.current;
-          const list = await request<Inbox>(link, '/inbox');
-          if (num === lastInbox.current && n === generation.current) setInbox(list);
+          const list = await request<Inbox & { profile_id?: string }>(link, '/inbox');
+          if (n !== generation.current) return;
+          if (list.profile_id !== known.profile_id) return profileChanged();
+          if (num === lastInbox.current) {
+            setInbox(list);
+            timings.record('Inbox', started);
+          }
         } else if (page === 'history') {
-          const list = await request<{ enabled: boolean; sessions: Session[] }>(
-            link,
-            '/sessions',
-          );
-          if (n === generation.current) setSessions(list);
+          const list = await request<{
+            enabled: boolean;
+            sessions: Session[];
+            profile_id?: string;
+          }>(link, '/sessions');
+          if (n !== generation.current) return;
+          if (list.profile_id !== known.profile_id) return profileChanged();
+          setSessions(list);
+        } else {
+          const info = await request<Me>(link, '/me');
+          if (n === generation.current && sessionKey(info) !== sessionKey(known))
+            return profileChanged();
         }
       } catch (e) {
         if (n !== generation.current) return;
@@ -195,7 +250,7 @@ function Remote({
         if (n === generation.current) setLoading(undefined);
       }
     },
-    [link, me, page, expired, profileChanged],
+    [link, page, expired, profileChanged, timings],
   );
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
@@ -204,6 +259,10 @@ function Remote({
     return () => sub.remove();
   }, []);
   useEffect(() => {
+    // Do not keep the radio awake or retain a chat lease in the background.
+    return () => closeTransport(link);
+  }, [link, active]);
+  useEffect(() => {
     if (active) void refresh();
     return () => {
       generation.current++;
@@ -211,7 +270,6 @@ function Remote({
   }, [refresh, active]);
   useEffect(() => {
     if (!active || !me?.inbox || page === 'chat') return;
-    if (page !== 'inbox') void syncInbox();
     const timer = setInterval(syncInbox, 30000);
     return () => clearInterval(timer);
   }, [syncInbox, me, active, page]);
@@ -300,11 +358,14 @@ function Remote({
         active ? (
           <Chat
             key={visit}
+            cache={cache}
+            timings={timings}
             link={link}
             session={current.current}
             remember={remember}
             change={switchChat}
             draft={draft}
+            attachments={attachments}
             edit={edit}
             showHistory={() => setPage('history')}
             profile={me.profile}
@@ -323,7 +384,9 @@ function Remote({
           refreshControl={
             <RefreshControl
               refreshing={loading === 'pull'}
-              onRefresh={() => refresh(true)}
+              onRefresh={() => {
+                if (!loading) void refresh(true);
+              }}
               tintColor={color.clay}
             />
           }
@@ -355,13 +418,17 @@ function Remote({
                   </>
                 )}
               </View>
+              <Diagnostics timings={timings} />
               <View style={S.spacer} />
               <Button icon={Unplug} label="Unpair this phone" onPress={disconnect} subtle />
             </>
           ) : !me ? (
-            <View style={[S.flex, { justifyContent: 'center' }]}>
-              {!error && <ActivityIndicator color={color.clay} />}
-            </View>
+            !error &&
+            (preview ? (
+              <Connecting link={link} timings={timings} />
+            ) : (
+              <ActivityIndicator color={color.clay} />
+            ))
           ) : page === 'today' ? (
             <Today data={data} ask={ask} />
           ) : page === 'history' ? (
@@ -450,7 +517,10 @@ function Remote({
                 key={id}
                 accessibilityRole="tab"
                 accessibilityState={{ selected }}
-                onPress={() => setPage(id)}
+                onPress={() => {
+                  if (page !== id) setPage(id);
+                  else if (id !== 'chat' && !loading) void refresh(true);
+                }}
                 style={[S.flex, { alignItems: 'center', gap: 4, paddingVertical: 6 }]}
               >
                 <View style={S.row}>

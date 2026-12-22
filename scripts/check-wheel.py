@@ -10,10 +10,12 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import AsyncIterator
 from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urljoin
 
+from lingcore.llm import LLMChunk
 from starlette.testclient import TestClient
 
 import agentgui
@@ -21,6 +23,14 @@ import lingchat
 from agentgui.catalog import Catalog, ModelEntry
 from agentgui.server import create_app as create_gui
 from lingchat.server import create_app as create_legacy
+
+
+class OfflineModel:
+    async def stream(
+        self, messages: object, tools: object = None
+    ) -> AsyncIterator[LLMChunk]:
+        yield LLMChunk(text_delta="done")
+        yield LLMChunk(finish_reason="stop")
 
 
 def main() -> None:
@@ -41,14 +51,14 @@ def main() -> None:
         profile = root / "config.yaml"
         profile.write_text(
             f"name: wheel-check\nworkspace: {root.as_posix()}\n"
-            "llm:\n  model: fake\ntools: []\nsessions:\n  enabled: false\n",
+            "llm:\n  model: fake\ntools: []\n",
             encoding="utf-8",
         )
         catalog = Catalog(
             [ModelEntry("fake", "Fake", "lingcore", options={"profile": str(profile)})]
         )
         apps = (
-            create_legacy(profile, require_auth=False),
+            create_legacy(profile, require_auth=False, llm_factory=OfflineModel),
             create_gui(catalog=catalog, store_path=root / "gui.db", require_auth=False),
         )
         for app in apps:
@@ -74,6 +84,15 @@ def main() -> None:
                 assert "/shared/markdown.js" in seen
                 assert any(path.endswith(".woff2") for path in seen)
                 assert client.get("/api/sessions").status_code == 200
+                if app is apps[0]:
+                    # Exercise the installed core's Final event and stored reply
+                    # boundary, including the minimum supported release.
+                    with client.websocket_connect("/ws") as ws:
+                        assert ws.receive_json()["type"] == "hello"
+                        ws.send_json({"type": "user", "text": "hello"})
+                        while (frame := ws.receive_json())["type"] != "final":
+                            assert frame["type"] not in ("error", "turn_end"), frame
+                        assert frame["text"] == "done" and frame["seq"] == 1
                 print(f"{app.title}: installed assets and session API passed")
     print(f"Installed LingChat {version('lingchat')} / LingCore {version('lingcore')}")
 

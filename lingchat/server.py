@@ -291,7 +291,10 @@ def create_app(
         if sid in attached and (
             web_session is None or web_session.channel.viewer is not None
         ):
-            await ws.send_json({"type": "session_busy", "session": sid})
+            busy: dict[str, Any] = {"type": "session_busy", "session": sid}
+            if getattr(ws.state, "mobile", False):
+                busy["can_fork"] = store is not None and store.get(sid) is not None
+            await ws.send_json(busy)
             await ws.close(code=4409)
             return
         try:
@@ -493,8 +496,8 @@ def create_app(
     if devices is not None and token is not None:
         from lingchat.mobile import install_mobile
 
-        async def fork_mobile(sid: str) -> dict[str, Any]:
-            return await fork_session(sid, _ForkBody())
+        async def fork_mobile(sid: str, through_seq: int | None) -> dict[str, Any]:
+            return await fork_session(sid, _ForkBody(through_seq=through_seq))
 
         install_mobile(app, devices, profile, token, serve, list_sessions, fork_mobile)
 

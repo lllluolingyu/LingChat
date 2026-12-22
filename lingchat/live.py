@@ -9,6 +9,8 @@ from typing import Any
 from fastapi import WebSocket, WebSocketDisconnect
 from lingcore.background import BackgroundInbox, BackgroundInput
 
+from lingchat.mobile_stream import mobile_hello
+
 
 async def pump_background(
     current: Callable[[], BackgroundInbox | None],
@@ -53,6 +55,12 @@ class LiveChannel:
         ws = self.ws
         if ws is None:
             return
+        if "history" in wire and getattr(getattr(ws, "state", None), "mobile", False):
+            # Project before serializing, for both HTTPS and encrypted viewers.
+            # Never replace the full snapshot needed by a later desktop viewer.
+            wire = dict(wire)
+            session, cursor = ws.scope.get("lingchat.history", (None, None))
+            mobile_hello(wire, session, cursor if wire["type"] == "hello" else None)
         try:
             # A viewer which stops reading must not stall the agent indefinitely.
             async with asyncio.timeout(5):

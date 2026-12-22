@@ -126,7 +126,35 @@ export function socketOptions(link: Link, id: string | null) {
     headers: { Authorization: 'Bearer ' + link.token, origin: link.origin },
   };
 }
-export type Row = { role: 'assistant' | 'user' | 'note'; text: string };
+export type AttachmentInfo = {
+  name: string;
+  size: number;
+  kind: string;
+};
+export type Row = {
+  role: 'assistant' | 'user' | 'note';
+  text: string;
+  seq?: number;
+  attachments?: AttachmentInfo[];
+};
+// Use stored message sequences. A tool exchange may occupy several invisible rows.
+export function displayRows(messages: Row[]): Row[] {
+  const rows: Row[] = [];
+  for (const m of messages) {
+    if (m.role === 'assistant' && m.text) {
+      const row: Row = { role: 'assistant', text: m.text };
+      if (m.seq !== undefined && Number.isSafeInteger(m.seq) && m.seq >= 0) row.seq = m.seq;
+      rows.push(row);
+    } else if (m.role === 'user') {
+      const row: Row = { role: 'user', text: m.text || '' };
+      if (m.attachments?.length)
+        row.attachments = m.attachments.map(({ name, size, kind }) => ({ name, size, kind }));
+      else if (!row.text) row.text = 'Attachment';
+      rows.push(row);
+    }
+  }
+  return rows;
+}
 export type Approval = {
   id: string;
   command: string;
@@ -182,13 +210,16 @@ export function commandHints(commands: CommandHint[], draft: string): CommandHin
 }
 export type Frame = {
   type: string;
+  can_fork?: boolean;
+  seq?: number;
+  attachments?: AttachmentInfo[];
   profile_id?: string;
   commands?: CommandHint[];
   status?: SessionStatus;
   text?: string;
   session?: string;
   running?: boolean;
-  history?: { messages: Row[] };
+  history?: { messages: Row[]; cursor?: string; offset?: number };
   replay?: Frame[];
   approvals?: Approval[];
   message?: string;
@@ -218,19 +249,16 @@ export const empty: Chat = {
   approvals: [],
 };
 function history(f: Frame): Chat {
-  const rows: Row[] = [];
-  for (const row of f.history?.messages ?? []) {
-    if (row.role === 'user' || row.role === 'assistant') {
-      if (row.text || row.role === 'user')
-        rows.push({ role: row.role, text: row.text || 'Attachment' });
-    }
-  }
-  return { ...empty, rows, running: !!f.running };
+  return { ...empty, rows: displayRows(f.history?.messages ?? []), running: !!f.running };
 }
 export function reduce(chat: Chat, f: Frame): Chat {
   const append = (role: Row['role'], text: string): Chat => ({
     ...chat,
-    rows: [...chat.rows, { role, text }],
+    rows: chat.rows.concat(
+      role === 'note'
+        ? [{ role, text }]
+        : displayRows([{ role, text, seq: f.seq, attachments: f.attachments }]),
+    ),
   });
   switch (f.type) {
     case 'hello':
@@ -256,7 +284,12 @@ export function reduce(chat: Chat, f: Frame): Chat {
     case 'final': {
       const text = f.text || chat.partial;
       if (f.command === '/status') {
-        return { ...chat, status: { text, data: f.status }, tool: '', partial: '' };
+        return {
+          ...chat,
+          status: { text, data: f.status },
+          tool: '',
+          partial: '',
+        };
       }
       return {
         ...(text ? append(f.command ? 'note' : 'assistant', text) : chat),

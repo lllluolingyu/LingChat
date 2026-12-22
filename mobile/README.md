@@ -16,8 +16,48 @@ on wide tables and code blocks. Tap a citation to check its destination
 before opening it. Remote images appear as links, and HTML stays literal.
 Your messages and tool approval requests are shown as plain text.
 
+Tap the **paperclip** beside the composer to choose **Photos**, **Camera**
+or **Files**. Review the thumbnails and filenames, remove items with **×**,
+then tap Send with or without a caption. Photos and camera shots are converted
+to JPEG at up to 2048 pixels per side. Use Files to send an original. Each
+message supports up to eight items, 5 MiB per supported image and 10 MiB
+total, leaving room for encoding on the encrypted connection. The computer
+stores uploads in the profile workspace. The profile determines which
+formats the model can read. History sync returns attachment names and sizes.
+
+Tap **Copy** below a message to copy its original text, including Markdown.
+Tap **Fork** below a completed assistant reply to open a separate chat with
+the conversation through that reply. The original chat stays in History.
+Forking waits for the current turn to finish and shares the same workspace.
+
 This first version targets the `lingchat` server. AgentGUI, background push
 notifications, app signing and store distribution are outside this build.
+
+## Refresh and connection timing
+
+Use a matching LingChat host and phone build. The first refresh fetches the
+profile, Today and Inbox together. Tap the selected Today or Inbox tab again
+or pull to refresh. While waiting, the app can show the prior view. In
+**Device → Connection timings**, the newest measurements appear first.
+Startup measures the first data fetch after the app reads its pairing.
+Preview measures a local read. Chat sync means the host confirmed the phone's
+cached conversation prefix and returned the remaining messages. These numbers
+exclude native launch time and screen rendering and stay in memory on the phone.
+
+On direct Wi-Fi and relay connections the phone reuses one encrypted channel
+while in the foreground. Leaving Chat releases the viewer so a browser can
+attach. The app keeps up to four conversations in memory for the active
+profile. An edit, a rewind or a different chat can require a full refresh.
+When a connection drops, check the conversation before resending a message.
+The app never automatically resends a pending message or approval.
+
+A small encrypted preview in SecureStore can show up to three upcoming titles
+and times from the last successful Today sync while reconnecting. The preview
+is labeled with its saved time and profile. It can appear before the host
+confirms the current profile or revocation. It is only displayed on the same
+day, for up to four hours and before the recorded device expiry. Forgetting
+the connection deletes the preview. Inbox content and chat history stay out
+of this preview.
 
 ## 1. Choose a connection
 

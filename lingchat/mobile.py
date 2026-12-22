@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSock
 from lingcore.agent import Agent
 from lingcore.config import AgentProfile
 from lingcore.message import Message, ToolCall
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from lingchat.devices import Device, Devices, bearer
 from lingchat.home import InboxAction, inbox
@@ -39,6 +39,11 @@ class Approval(BaseModel):
     code: str = Field(pattern=r"^[0-9]{6}$")
 
 
+class Fork(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    through_seq: StrictInt = Field(ge=0)
+
+
 def install_mobile(
     app: FastAPI,
     devices: Devices,
@@ -46,7 +51,7 @@ def install_mobile(
     launch_token: str,
     serve: Callable[[WebSocket, str | None], Awaitable[None]],
     sessions: Callable[[], Awaitable[dict[str, Any]]],
-    fork: Callable[[str], Awaitable[dict[str, Any]]],
+    fork: Callable[[str, int | None], Awaitable[dict[str, Any]]],
 ) -> None:
     async def owner(request: Request) -> None:
         # A separate loopback authority keeps the launch token and pairing
@@ -122,15 +127,15 @@ def install_mobile(
 
     @mobile.get("/sessions", dependencies=[Depends(paired)])
     async def list_sessions() -> dict[str, Any]:
-        return await sessions()
+        return {**await sessions(), "profile_id": devices.profile_id}
 
     @mobile.post("/sessions/{sid}/fork", dependencies=[Depends(paired)])
-    async def fork_session(sid: str) -> dict[str, Any]:
-        return await fork(sid)
+    async def fork_session(sid: str, body: Fork | None = None) -> dict[str, Any]:
+        return await fork(sid, body.through_seq if body else None)
 
     @mobile.get("/inbox", dependencies=[Depends(paired)])
     def notifications() -> dict[str, Any]:
-        return inbox(profile)
+        return {**inbox(profile), "profile_id": devices.profile_id}
 
     @mobile.post("/inbox", dependencies=[Depends(paired)])
     def mark(change: InboxAction) -> dict[str, Any]:
@@ -168,6 +173,24 @@ def install_mobile(
             )
             if key in data
         }
+
+    @mobile.get("/bootstrap")
+    async def bootstrap(device: Device = Depends(paired)) -> dict[str, Any]:
+        # Keep the other panels usable if an optional feature is unavailable.
+        info = await me(device)
+        result: dict[str, Any] = {"me": info}
+        errors: list[str] = []
+        if info["today"]:
+            try:
+                result["today"] = await today()
+            except HTTPException:
+                errors.append("today")
+        if info["inbox"]:
+            try:
+                result["inbox"] = await asyncio.to_thread(notifications)
+            except HTTPException:
+                errors.append("inbox")
+        return {**result, "unavailable": errors}
 
     @mobile.websocket("/ws")
     async def connect(ws: WebSocket, session: str | None = None) -> None:

@@ -378,7 +378,26 @@ class WebSession:
                                     self._turn_process_commands.add(command)
                         if isinstance(event, (Final, Error)):
                             self._turn_terminal = True
-                        await self._safe_send(_event_to_msg(event), replay=True)
+                        frame = _event_to_msg(event)
+                        if (
+                            isinstance(event, Final)
+                            and not frame.get("command")
+                            and self._store is not None
+                            and self._session_id is not None
+                        ):
+                            # Use the committed boundary, including hidden tool rows.
+                            # A terminal tool result has no assistant row to fork.
+                            seq = self._store.next_sequence(self._session_id) - 1
+                            tail = self._store.message_records(
+                                self._session_id, after_seq=seq - 1, through_seq=seq
+                            )
+                            if (
+                                tail
+                                and tail[0].message.role == "assistant"
+                                and not tail[0].message.tool_calls
+                            ):
+                                frame["seq"] = seq
+                        await self._safe_send(frame, replay=True)
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # never let one turn kill the connection
@@ -484,6 +503,7 @@ class WebSession:
                 for seq, message in enumerate(self.agent.context.messages)
             ],
             "events": [],
+            "persistent": False,
         }
 
     def hello(self, *, home_inbox: bool) -> dict[str, Any]:
@@ -603,6 +623,8 @@ class WebSession:
                     # read concurrently while the server owns the running work.
                     if not self.spawn_turn(incoming):
                         await self._safe_send({"type": "turn_busy"})
+                    elif attachments and getattr(ws.state, "mobile", False):
+                        await self._safe_send({"type": "upload_accepted"})
             elif kind == "stop":
                 await self.stop_turn()
             elif kind == "edit":

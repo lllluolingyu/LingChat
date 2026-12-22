@@ -1,6 +1,8 @@
 import { fetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
 import { api, validLink, channelTarget, relayTarget, type Link } from './protocol';
+import { updatePreview } from './preview';
+import { connection } from './connection';
 import { encryptedRequest } from './encrypted';
 
 export class ApiError extends Error {
@@ -21,7 +23,9 @@ export async function request<T>(
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
     const response = channelTarget(link.origin)
-      ? await encryptedRequest(link, { path, method, body }, controller.signal)
+      ? path === '/claim' || path === '/exchange' || method === 'DELETE'
+        ? await encryptedRequest(link, { path, method, body }, controller.signal)
+        : await connection(link).request({ path, method, body }, controller.signal)
       : await fetch(link.origin + api + path, {
           method,
           signal: controller.signal,
@@ -75,4 +79,7 @@ export async function loadLink(): Promise<Link | null> {
 }
 export const saveLink = (link: Link) =>
   SecureStore.setItemAsync(slot, JSON.stringify(link), options);
-export const clearLink = () => SecureStore.deleteItemAsync(slot);
+export async function clearLink() {
+  await SecureStore.deleteItemAsync(slot);
+  await updatePreview();
+}

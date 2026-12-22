@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from lingcore.errors import ConfigError
-from websockets.asyncio.client import connect
+from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
 
 from lingchat.devices import mobile_origin
@@ -20,6 +20,14 @@ from lingchat.relay import ID, LIMIT, PATH, read_key
 
 
 class _DirectConnect(connect):
+    standby: ClientConnection | None = None
+
+    async def create_connection(self) -> ClientConnection:
+        if self.standby is not None:
+            connection, self.standby = self.standby, None
+            return connection
+        return await super().create_connection()
+
     # Registration credentials belong only to the configured TLS endpoint.
     def process_redirect(self, exc: Exception) -> Exception:
         return exc
@@ -49,6 +57,8 @@ class RelayClient(EncryptedMobile):
         self.label = "Relay · " + authority
         self.relay_status = "connecting"
         self._streams: set[asyncio.Task[None]] = set()
+        self._standby: ClientConnection | None = None
+        self._consumed = asyncio.Event()
 
     def _pin_address(self, db: sqlite3.Connection, pin: str) -> str:
         # Separate from registration and device credentials. Stable over
@@ -76,13 +86,50 @@ class RelayClient(EncryptedMobile):
             close_timeout=2,
         )
 
+    async def _preconnect(self) -> None:
+        # One TLS socket, no WebSocket upgrade, route, key or device data yet.
+        # Only the next incoming offer can claim it. Bound churn if a proxy
+        # closes idle sockets or the network is currently unavailable.
+        while True:
+            try:
+                async with asyncio.timeout(6):
+                    candidate = await self._connect().create_connection()
+                self._consumed.clear()
+                self._standby = candidate
+                try:
+                    async with asyncio.timeout(40):
+                        await self._consumed.wait()
+                finally:
+                    if self._standby is candidate:
+                        self._standby = None
+                        candidate.transport.abort()
+            except (OSError, WebSocketException, TimeoutError):
+                await asyncio.sleep(3)
+
     async def _stream(self, ident: str) -> None:
         try:
-            async with self._connect() as peer:
+            dial = self._connect()
+            ready, self._standby = self._standby, None
+            if ready is not None:
+                self._consumed.set()
+                if not ready.transport.is_closing():
+                    dial.standby = ready
+            if dial.standby is None:
+                peer = await dial
+            else:
+                # A proxy can discard an idle TLS connection. Fall back only
+                # before sending accept; never repeat an application request.
+                try:
+                    async with asyncio.timeout(2):
+                        peer = await dial
+                except (OSError, WebSocketException, TimeoutError):
+                    peer = await self._connect()
+            try:
                 await peer.send(f"accept {ident} {self._registration}")
                 await self.serve_channel(peer)
+            finally:
+                await peer.close()
         except (OSError, WebSocketException):
-            # The phone can reconnect. Never retry an application request.
             pass
 
     async def _control(self) -> None:
@@ -96,18 +143,23 @@ class RelayClient(EncryptedMobile):
                             raise OSError("Unexpected registration response")
                     self.relay_status = "online"
                     delay = 1
-                    async for message in control:
-                        if not isinstance(message, str) or not message.startswith(
-                            "connect "
-                        ):
-                            break
-                        ident = message[8:]
-                        if not ID.fullmatch(ident):
-                            break
-                        if len(self._streams) < LIMIT:
-                            task = asyncio.create_task(self._stream(ident))
-                            self._streams.add(task)
-                            task.add_done_callback(self._streams.discard)
+                    warmer = asyncio.create_task(self._preconnect())
+                    try:
+                        async for message in control:
+                            if not isinstance(message, str) or not message.startswith(
+                                "connect "
+                            ):
+                                break
+                            ident = message[8:]
+                            if not ID.fullmatch(ident):
+                                break
+                            if len(self._streams) < LIMIT:
+                                task = asyncio.create_task(self._stream(ident))
+                                self._streams.add(task)
+                                task.add_done_callback(self._streams.discard)
+                    finally:
+                        warmer.cancel()
+                        await asyncio.gather(warmer, return_exceptions=True)
                 self.relay_status = "offline"
             except ssl.SSLCertVerificationError:
                 self.relay_status = "certificate"

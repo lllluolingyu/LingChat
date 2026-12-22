@@ -18,6 +18,13 @@ traffic. It keeps its routing table in memory. Only the computer runs
 LingCore and checks device access. The relay cannot serve requests when the
 computer sleeps.
 
+While registered, the home client preconnects one TLS socket to the relay.
+It waits for a phone before sending the WebSocket upgrade and registration
+credentials on that socket. A stale standby can be replaced before accepting
+the stream. Foreground refreshes and chat share one encrypted phone connection.
+These optimizations require matching home and mobile builds and work with the
+existing relay service and device pairing.
+
 Paired phones have access to the active profile's history and tools, including
 profiles you later switch to on this computer and relay. Review **Devices**
 before exposing additional capabilities. The desktop UI and device management
