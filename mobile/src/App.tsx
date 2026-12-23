@@ -61,7 +61,7 @@ export default function App() {
                   <Button subtle label="Forget connection" onPress={forget} />
                 </>
               ) : (
-                <ActivityIndicator color={color.clay} />
+                <ActivityIndicator color={color.accent} />
               )}
             </View>
           ) : link ? (
@@ -170,7 +170,7 @@ function Remote(options: RemoteOptions) {
           onRefresh={() => {
             if (!loading) void refresh(true);
           }}
-          tintColor={color.clay}
+          tintColor={color.accent}
         />
       }
     >
@@ -261,14 +261,14 @@ function Remote(options: RemoteOptions) {
             <>
               <Text style={S.title}>Inbox</Text>
               <Text style={S.muted}>Delivered to your local Home inbox</Text>
-              {!inbox && !error && <ActivityIndicator color={color.clay} />}
+              {!inbox && !error && <ActivityIndicator color={color.accent} />}
               {inbox && !inbox.notifications.length && (
                 <Text style={S.section}>No notifications yet</Text>
               )}
               {inbox?.notifications.map((item) => (
                 <View key={item.id} style={S.panel}>
                   <View style={S.row}>
-                    <Bell color={color.clay} size={17} />
+                    <Bell color={color.rose} size={17} />
                     <Text style={S.muted}>
                       {new Date(item.created * 1000).toLocaleString()}
                     </Text>
@@ -341,7 +341,7 @@ function Today({
           ]}
         >
           <Material radius={22} solid={{ backgroundColor: color.tint }} interactive />
-          <MessageCircle size={17} color={color.clay} />
+          <MessageCircle size={17} color={color.accent} />
           <Text style={S.link}>Ask Daily</Text>
         </Pressable>
       </View>
@@ -375,7 +375,7 @@ function Today({
               style={[S.row, { minHeight: 44 }]}
               onPress={() => ask('Remind me to ')}
             >
-              <Plus size={17} color={color.clay} />
+              <Plus size={17} color={color.accent} />
               <Text style={S.link}>Reminder</Text>
             </Pressable>
           </View>
@@ -387,7 +387,7 @@ function Today({
               {e.kind === 'event' ? (
                 <CalendarDays size={17} color={color.green} />
               ) : (
-                <Bell size={17} color={color.clay} />
+                <Bell size={17} color={color.accent} />
               )}
               <View style={S.flex}>
                 {e === next && <Text style={S.label}>UP NEXT</Text>}
@@ -405,7 +405,7 @@ function Today({
                   }}
                 >
                   <Material radius={22} solid={{ backgroundColor: color.tint }} interactive />
-                  <Bell size={19} color={color.clay} />
+                  <Bell size={19} color={color.accent} />
                 </Pressable>
               )}
             </View>

@@ -1,11 +1,8 @@
 /* Adapted from LingChat; Copyright LingChat contributors; Apache-2.0. */
 /* LingChat — design system.
  *
- * A calm, warm reading surface in the manner of Claude's web chat: ivory and
- * charcoal paper, clay accents, serif replies. Backgrounds are flat colour and
- * glass is reserved for what genuinely floats — overlays, the composer, small
- * chips — where a translucent blurred fill says "above the page". Nothing
- * glows: depth is stated with a tight shadow and a hairline, never a bloom.
+ * Both palettes live in /shared/theme.css. Keep reading surfaces flat and
+ * reserve glass for floating controls and overlays.
  *
  * One emphasis ladder governs the whole file, loudest first:
  *
@@ -14,9 +11,6 @@
  * with the background quieter than all of them. Read that order before giving
  * anything a fill, a border or a shadow it does not already have: the cost of
  * making one thing louder is paid by everything below it.
- *
- * Tokens live on :root (dark, the default) and html[data-theme="light"].
- * Components only ever reference tokens, so both themes stay in lockstep.
  *
  * Fonts are self-hosted from fonts/ (SIL OFL 1.1, licences beside them),
  * Latin subsets only: CJK and other scripts fall through to system fonts.
@@ -64,54 +58,6 @@
 }
 
 :root {
-  --bg: #16150f;
-  /* Opaque: the page is a flat colour, and the sidebar is one plane of it
-   * rather than a translucent sheet over a gradient. */
-  --bg-sidebar: #1c1b14;
-  --surface-2: rgba(52, 48, 40, 0.74);
-  --surface-3: rgba(68, 63, 53, 0.8);
-  --surface-elevated: rgba(40, 37, 30, 0.72);
-  --surface-fallback: #25231c;
-  /* The composer's own fill: solid, one clear step off the page. */
-  --surface-input: #24211a;
-  /* For panels that float over the transcript. Nearly opaque on purpose: the
-   * blur behind it should suggest context, never show through the words. */
-  --surface-overlay: rgba(37, 35, 28, 0.93);
-  --border: rgba(226, 216, 195, 0.13);
-  --border-strong: rgba(232, 223, 203, 0.22);
-  --text: #f5f1e8;
-  --text-2: #d0c9ba;
-  --muted-solid: #9a9284;
-  --accent: #e9a17c;
-  --accent-strong: #d97757;
-  --accent-soft: rgba(217, 119, 87, 0.17);
-  --bubble-user: #2b2821;
-  --ok: #7cc49b;
-  --ok-soft: rgba(124, 196, 155, 0.14);
-  --warn: #e8b44a;
-  --warn-soft: rgba(232, 180, 74, 0.14);
-  --err: #e5786e;
-  --err-soft: rgba(229, 120, 110, 0.14);
-  --skill: #c4a6e0;
-  --code-bg: rgba(18, 17, 13, 0.93);
-  --code-head: rgba(32, 30, 24, 0.96);
-  --code-text: #ece6da;
-  --code-muted: #a39a89;
-  --code-accent: #e8b44a;
-  --code-edge: rgba(255, 248, 235, 0.08);
-  --glass-bg: rgba(255, 248, 235, 0.07);
-  --glass-bg-strong: rgba(255, 248, 235, 0.115);
-  --glass-bg-subtle: rgba(255, 248, 235, 0.04);
-  /* Two shadows, because there are two kinds of depth: `--glass-shadow` for a
-   * surface raised off the page (the composer) and `--shadow-pop` for one that
-   * overlays it (an approval, a dialog). Both are short-offset and tight — a
-   * 60px bloom is what made the old panels glow, so there is deliberately no
-   * third, softer step for a component to reach for. */
-  --glass-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
-  --glass-blur: 22px;
-  --shadow-pop: 0 16px 44px rgba(0, 0, 0, 0.46);
-  --backdrop: rgba(12, 11, 7, 0.58);
-  --ring-focus: 0 0 0 3px rgba(217, 119, 87, 0.3);
   /* Inter for the interface, Source Serif for what the agent writes: the
    * reading/UI split Claude's chat uses. Both fall through to system faces
    * for scripts the Latin subsets do not cover. */
@@ -128,53 +74,6 @@
   --thread-w: 780px;
   --motion-fast: 0.14s ease;
   --motion-base: 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
-  color-scheme: dark;
-}
-
-html[data-theme="light"] {
-  --bg: #f5f1eb;
-  --bg-sidebar: #efeae1;
-  --surface-2: rgba(243, 238, 229, 0.84);
-  --surface-3: rgba(234, 227, 214, 0.9);
-  --surface-elevated: rgba(255, 253, 249, 0.72);
-  --surface-fallback: #fffdf9;
-  --surface-input: #fffdf9;
-  --surface-overlay: rgba(255, 253, 249, 0.94);
-  --border: rgba(92, 82, 64, 0.14);
-  --border-strong: rgba(92, 82, 64, 0.22);
-  --text: #221f1a;
-  --text-2: #575146;
-  --muted-solid: #8a8274;
-  --accent: #c4633f;
-  --accent-strong: #b8542f;
-  --accent-soft: rgba(196, 99, 63, 0.11);
-  --bubble-user: #eae3d5;
-  --ok: #3f8a63;
-  --ok-soft: rgba(63, 138, 99, 0.12);
-  --warn: #a97516;
-  --warn-soft: rgba(169, 117, 22, 0.13);
-  --err: #c0483c;
-  --err-soft: rgba(192, 72, 60, 0.1);
-  --skill: #8a5fb0;
-  /* Code steps *away* from the page, in the same direction the page itself
-   * goes: darker on a dark canvas, lighter-grey on an ivory one. A dark block
-   * here would be the loudest mass on the page and outrank the reply it
-   * belongs to — the ladder is about distance from the page, not darkness. */
-  --code-bg: #eeeade;
-  --code-head: #e6e1d3;
-  --code-text: #2b271f;
-  --code-muted: #7e7666;
-  --code-accent: #8a5714;
-  --code-edge: rgba(92, 82, 64, 0.13);
-  --glass-bg: rgba(255, 253, 248, 0.6);
-  --glass-bg-strong: rgba(255, 253, 248, 0.78);
-  --glass-bg-subtle: rgba(255, 253, 248, 0.44);
-  --glass-shadow: 0 6px 20px rgba(74, 62, 42, 0.13);
-  --glass-blur: 24px;
-  --shadow-pop: 0 16px 44px rgba(74, 62, 42, 0.2);
-  --backdrop: rgba(56, 47, 33, 0.32);
-  --ring-focus: 0 0 0 3px rgba(196, 99, 63, 0.2);
-  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
@@ -289,10 +188,7 @@ summary:focus-visible {
 
 .brand-name em {
   font-style: normal;
-  background: var(--accent-strong);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--rose);
 }
 
 #sidebar-close { display: none; }
@@ -353,7 +249,7 @@ summary:focus-visible {
   background: var(--glass-bg);
   border-color: var(--border);
 }
-/* Active is stated by a weight change and a warm tint — no glow, no lift: a
+/* Active is stated by a weight change and a periwinkle tint — no glow, no lift: a
  * sidebar of raised cards competes with the transcript for attention. */
 .session-item.active {
   background: var(--accent-soft);
@@ -784,7 +680,7 @@ main#messages {
   margin-top: 4px;
   border-radius: 50%;
   background: var(--accent-strong);
-  color: #fff;
+  color: var(--on-accent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -966,7 +862,7 @@ main#messages {
   color: var(--code-text);
 }
 /* `color` too: `.md code` paints inline spans in the accent, and without this
- * every fenced block inherited it and rendered as clay instead of code text. */
+ * every fenced block inherited it and rendered in the accent instead of code text. */
 .codeblock pre code {
   background: none;
   border: none;
@@ -1174,7 +1070,7 @@ main#messages {
   height: 52px;
   border-radius: 50%;
   background: var(--accent-strong);
-  color: #fff;
+  color: var(--on-accent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1356,7 +1252,7 @@ main#messages {
   border: none;
   border-radius: 50%;
   background: var(--accent-strong);
-  color: #fff;
+  color: var(--on-accent);
   cursor: pointer;
   transition: filter var(--motion-fast), background var(--motion-fast);
 }
@@ -1500,7 +1396,7 @@ main#messages {
 .btn-primary {
   background: var(--accent-strong);
   border-color: transparent;
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 620;
 }
 .btn-primary:hover { background: var(--accent-strong); filter: brightness(1.06); }
@@ -1669,7 +1565,7 @@ main#messages {
   height: 27px;
   border-radius: 50%;
   background: var(--accent-strong);
-  color: #fff;
+  color: var(--on-accent);
   display: grid;
   place-items: center;
 }

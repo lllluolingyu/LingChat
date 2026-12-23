@@ -80,7 +80,7 @@ export const MessageRow = memo(function MessageRow(props: Props) {
       <View
         style={{
           gap: 8,
-          backgroundColor: '#EEE9E0',
+          backgroundColor: color.bubble,
           borderRadius: 17,
           borderBottomRightRadius: 4,
           padding: 13,
@@ -90,7 +90,7 @@ export const MessageRow = memo(function MessageRow(props: Props) {
           const Icon = file.kind === 'image' ? Picture : FileText;
           return (
             <View style={S.row} key={i}>
-              <Icon size={18} color={color.clay} />
+              <Icon size={18} color={color.rose} />
               <Text
                 numberOfLines={1}
                 ellipsizeMode="middle"

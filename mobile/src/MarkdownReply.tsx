@@ -175,7 +175,7 @@ function blocks(tokens: Token[], depth = 0): React.ReactNode {
 export const MarkdownReply = memo(function MarkdownReply({ text }: { text: string }) {
   return (
     <View style={S.group}>
-      <Mark size={20} />
+      <Mark size={28} />
       {blocks(markdownBlocks(text))}
     </View>
   );
@@ -190,7 +190,7 @@ const styles = StyleSheet.create({
   bold: { fontWeight: '700' },
   italic: { fontStyle: 'italic' },
   strike: { textDecorationLine: 'line-through' },
-  link: { color: color.clay, textDecorationLine: 'underline' },
+  link: { color: color.accent, textDecorationLine: 'underline' },
   inlineCode: { fontFamily: mono, fontSize: 15, backgroundColor: color.tint },
   code: { fontFamily: mono, fontSize: 14, lineHeight: 21, color: color.ink, padding: 12 },
   language: {
@@ -199,10 +199,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 7,
   },
-  quote: { gap: 8, borderLeftWidth: 3, borderLeftColor: color.clay, paddingLeft: 13 },
+  quote: { gap: 8, borderLeftWidth: 3, borderLeftColor: color.sky, paddingLeft: 13 },
   row: { flexDirection: 'row' },
   marker: {
-    color: color.clay,
+    color: color.accent,
     fontSize: 17,
     lineHeight: 28,
     minWidth: 21,

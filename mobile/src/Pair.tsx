@@ -158,14 +158,14 @@ export default function Pair({ paired }: { paired: (link: Link) => void }) {
         <View style={S.spacer} />
         {pending ? (
           <>
-            <ShieldCheck size={42} color={color.clay} />
+            <ShieldCheck size={42} color={color.accent} />
             <Text style={S.title}>Match the code</Text>
             <Text style={S.body}>Approve on your computer only if all six digits match.</Text>
             <View style={[S.panel, { alignItems: 'center', paddingVertical: 24 }]}>
               <Text
                 style={{
                   fontSize: 39,
-                  color: color.clay,
+                  color: color.accent,
                   letterSpacing: 4,
                   fontWeight: '600',
                   fontVariant: ['tabular-nums'],
@@ -206,7 +206,7 @@ export default function Pair({ paired }: { paired: (link: Link) => void }) {
           </>
         ) : invite ? (
           <>
-            <Monitor size={38} color={color.clay} />
+            <Monitor size={38} color={color.accent} />
             <Text style={S.title}>Connect to LingChat?</Text>
             <Text selectable style={S.h2}>
               {serverLabel(invite.origin)}
@@ -261,6 +261,8 @@ export default function Pair({ paired }: { paired: (link: Link) => void }) {
               multiline
               placeholder="One-time invitation"
               placeholderTextColor={color.muted}
+              selectionColor={Platform.OS === 'android' ? color.highlight : color.accent}
+              cursorColor={color.accent}
               accessibilityLabel="One-time invitation"
             />
             <Button
@@ -282,7 +284,7 @@ export default function Pair({ paired }: { paired: (link: Link) => void }) {
           <>
             <View style={[S.hero, { minHeight: 188 }]}>
               <Hills />
-              <Smartphone color={color.clay} size={29} />
+              <Smartphone color={color.accent} size={29} />
               <Text style={S.label}>LINGCHAT MOBILE</Text>
               <Text style={[S.h2, { maxWidth: '65%' }]}>Pair your phone</Text>
             </View>

@@ -35,10 +35,11 @@ def test_index_asset_references_are_served(tmp_path):
     client = TestClient(app)
     index = client.get("/")
     assert index.status_code == 200
-    # Root-relative src/href references only; the data: favicon is exempt.
     refs = re.findall(r'(?:src|href)="(/[^"]+)"', index.text)
     assert "/js/main.js" in refs
     assert "/style.css" in refs
+    assert "/shared/theme.css" in refs
+    assert "/lingchat.png" in refs
     for ref in refs:
         assert client.get(ref).status_code == 200, (
             f"{ref} is referenced by index.html but not served"
@@ -206,7 +207,7 @@ def test_gpt_models_get_their_own_mark():
     # recognised by name instead.
     assert 'model.backend === "codex"' in marks
     assert "GPT_MARK" in marks and "AGENT_MARK" in marks
-    # Both marks are drawn in currentColor, so one glyph works on the clay disc
+    # Both marks are drawn in currentColor, so one glyph works on the avatar disc
     # and in a hairline badge without a second copy.
     assert marks.count('stroke="currentColor"') >= 2
 

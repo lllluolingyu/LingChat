@@ -8,7 +8,7 @@ const states = {
   sending: { Icon: Clock3, label: 'Sending', ink: color.muted },
   sent: { Icon: Check, label: 'Sent', ink: color.green },
   failed: { Icon: CircleX, label: 'Failed', ink: color.danger },
-  unconfirmed: { Icon: TriangleAlert, label: 'Unconfirmed', ink: color.clay },
+  unconfirmed: { Icon: TriangleAlert, label: 'Unconfirmed', ink: color.warning },
 };
 
 export function DeliveryLabel({ state }: { state: DeliveryState }) {

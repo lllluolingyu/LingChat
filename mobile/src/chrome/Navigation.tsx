@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -56,7 +57,7 @@ export function PageHeader({
         onPress={onPress}
       >
         <Material radius={22} interactive />
-        {loading && <ActivityIndicator color={color.clay} />}
+        {loading && <ActivityIndicator color={color.accent} />}
         <Text numberOfLines={1} style={[S.muted, { flexShrink: 1 }]}>
           {profile}
         </Text>
@@ -134,7 +135,7 @@ export function Navigation({
           <TabTrack index={index} count={items.length} select={(i) => onSelect(items[i].id)}>
             {items.map(({ id, label, icon: Icon }, i) => {
               const selected = i === index;
-              const ink = selected ? color.clay : color.muted;
+              const ink = selected ? color.accent : color.muted;
               const count = id === 'inbox' ? unread : 0;
               return (
                 <Pressable
@@ -146,7 +147,8 @@ export function Navigation({
                   style={({ pressed }) => [
                     S.flex,
                     styles.item,
-                    glass && !selected && pressed && styles.highlight,
+                    // On iOS the animated TabTrack paints the selected tab.
+                    (selected ? Platform.OS !== 'ios' : pressed) && styles.highlight,
                   ]}
                 >
                   <View>
@@ -184,7 +186,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 30,
   },
-  highlight: { backgroundColor: 'rgba(164,71,41,0.11)' },
+  highlight: { backgroundColor: color.highlight },
   unreadDot: {
     position: 'absolute',
     top: -1,
@@ -194,6 +196,6 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     borderWidth: 1,
     borderColor: color.paper,
-    backgroundColor: '#FF3B30',
+    backgroundColor: color.unread,
   },
 });

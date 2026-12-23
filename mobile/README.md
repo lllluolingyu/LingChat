@@ -41,7 +41,19 @@ while the phone syncs with Home.
 This first version targets the `lingchat` server. AgentGUI, background push
 notifications, app signing and store distribution are outside this build.
 
-## iOS appearance
+## Appearance and app icons
+
+Mobile uses the light palette in [colors.ts](src/colors.ts). The launcher
+uses the 1024 px portrait in `assets/icon.png`. Android adaptive icons use
+`assets/adaptive-icon.png` with extra sky around the portrait for launcher
+masks. In the app, `assets/avatar.png` keeps the chat images small.
+
+Expo reads icon settings from `app.json` when generating native projects.
+If you already have an `ios/` or `android/` directory, sync its app icons
+with `npx expo prebuild --platform ios` or `npx expo prebuild --platform android`
+before rebuilding. A JavaScript reload changes the in-app portrait only.
+
+### iOS controls
 
 On supported iOS 26 and later builds, the tab bar, conversation toolbar,
 composer and action buttons use native Liquid Glass. Messages and agenda

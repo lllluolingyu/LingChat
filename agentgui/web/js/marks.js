@@ -3,7 +3,7 @@
 // entry belongs to.
 //
 // Every mark is drawn in `currentColor` with no intrinsic size, like the rest
-// of this UI's icons, so one glyph works on the clay avatar disc, in a small
+// of this UI's icons, so one glyph works on the avatar disc, in a small
 // hairline badge and beside a <select> without a second copy per context.
 //
 // The GPT mark is an original glyph in the shape family of OpenAI's blossom, not

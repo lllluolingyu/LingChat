@@ -18,8 +18,8 @@
   margin-inline-start: 0.6em;
   border-radius: 1em;
   padding: 0.1em 0.6em;
-  background: var(--accent, #236b57);
-  color: white;
+  background: var(--rose);
+  color: var(--bg);
 }
 #home-inbox .unread time { font-weight: 700; color: var(--accent); }
 #home-inbox .inbox-actions { display: flex; gap: 0.6em; margin-top: 0.5em; }

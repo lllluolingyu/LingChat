@@ -16,7 +16,7 @@ import {
   type ViewProps,
 } from 'react-native';
 import { requireNativeView, requireOptionalNativeModule } from 'expo';
-import { S } from '../ui';
+import { S, color } from '../ui';
 import { nextScene, tabPosition, type Scene } from './scenes';
 import { useMotion } from './useMotion';
 
@@ -170,7 +170,7 @@ const styles = StyleSheet.create({
     start: 0,
     top: 0,
     bottom: 0,
-    backgroundColor: 'rgba(164,71,41,0.11)',
+    backgroundColor: color.highlight,
     borderRadius: 30,
   },
 });

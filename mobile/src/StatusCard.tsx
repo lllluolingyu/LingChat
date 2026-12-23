@@ -17,7 +17,7 @@ function Snapshot({ data: s }: { data: SessionStatus }) {
       <View style={styles.usage}>
         <View style={styles.line}>
           <Text style={styles.heading}>Context usage</Text>
-          <Text style={[styles.number, { color: color.clay }]}>
+          <Text style={[styles.number, { color: color.accent }]}>
             {info.percentage.toFixed(1)}%
           </Text>
         </View>
@@ -110,7 +110,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,
-    backgroundColor: 'rgba(25, 20, 14, 0.42)',
+    backgroundColor: color.backdrop,
   },
   card: {
     width: '100%',
@@ -139,7 +139,7 @@ const styles = StyleSheet.create({
   },
   usage: { marginTop: 18 },
   track: { height: 7, borderRadius: 4, backgroundColor: color.line, marginVertical: 10 },
-  fill: { height: 7, borderRadius: 4, backgroundColor: color.clay },
+  fill: { height: 7, borderRadius: 4, backgroundColor: color.accent },
   tick: {
     position: 'absolute',
     top: -5,

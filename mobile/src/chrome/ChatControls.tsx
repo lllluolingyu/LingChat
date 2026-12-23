@@ -158,6 +158,8 @@ export function Composer({
         multiline
         placeholder="Message LingChat…"
         placeholderTextColor={color.muted}
+        selectionColor={Platform.OS === 'android' ? color.highlight : color.accent}
+        cursorColor={color.accent}
         accessibilityLabel="Message"
         style={[S.body, styles.field]}
       />
@@ -169,6 +171,7 @@ export function Composer({
         style={({ pressed }) => [
           S.icon,
           styles.send,
+          running && { backgroundColor: color.ink },
           { opacity: !enabled ? 0.4 : pressed ? 0.75 : 1 },
         ]}
       >
@@ -211,7 +214,7 @@ const styles = StyleSheet.create({
   solidJump: {
     borderWidth: 1,
     borderColor: color.line,
-    boxShadow: '0 2px 10px rgba(40, 32, 20, 0.12)',
+    boxShadow: `0 2px 10px ${color.shadow}`,
   },
   composer: {
     marginBottom: 10,
@@ -228,5 +231,5 @@ const styles = StyleSheet.create({
     borderRadius: 23,
   },
   field: { flex: 1, minHeight: 44, maxHeight: 140, paddingVertical: 10 },
-  send: { borderRadius: 22, backgroundColor: color.clay },
+  send: { borderRadius: 22, backgroundColor: color.primary },
 });

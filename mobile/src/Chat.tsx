@@ -192,9 +192,11 @@ function Conversation({
             {!chat.rows.length && ready && (
               <>
                 <View style={S.spacer} />
-                <Mark size={36} />
-                <Text style={S.h2}>What’s on your mind?</Text>
-                <Text style={S.muted}>
+                <View style={{ alignItems: 'center' }}>
+                  <Mark size={68} />
+                </View>
+                <Text style={[S.h2, { textAlign: 'center' }]}>What’s on your mind?</Text>
+                <Text style={[S.muted, { textAlign: 'center' }]}>
                   Your conversation runs on your computer.{'\n'}
                   {serverLabel(link.origin)}
                 </Text>
@@ -216,7 +218,7 @@ function Conversation({
               !chat.approvals.length &&
               (!latestDelivery || latestDelivery.state === 'sent') && (
                 <View style={S.row}>
-                  <ActivityIndicator size="small" color={color.clay} />
+                  <ActivityIndicator size="small" color={color.accent} />
                   <Text style={S.muted}>
                     {chat.tool ||
                       (chat.rows.at(-1)?.text === '/compact'
@@ -229,7 +231,7 @@ function Conversation({
               chat.approvals.map((a) => (
                 <View key={a.id} style={S.panel}>
                   <View style={S.row}>
-                    <ShieldCheck color={color.clay} size={20} />
+                    <ShieldCheck color={color.accent} size={20} />
                     <Text style={S.label}>REVIEW REQUEST</Text>
                   </View>
                   <Text selectable style={S.body}>
@@ -250,7 +252,7 @@ function Conversation({
                   onPress={retryStartup}
                 />
               ) : (
-                <ActivityIndicator color={color.clay} />
+                <ActivityIndicator color={color.accent} />
               ))}
             {state === 'offline' && (
               <Button label="Retry now" icon={RefreshCw} subtle onPress={retry} />
@@ -284,7 +286,7 @@ function Conversation({
             },
           ]}
         >
-          <Text style={[S.body, { color: color.clay, fontWeight: '600' }]}>{command.name}</Text>
+          <Text style={[S.body, { color: color.accent, fontWeight: '600' }]}>{command.name}</Text>
           <Text numberOfLines={1} style={[S.muted, S.flex]}>
             {command.description}
           </Text>

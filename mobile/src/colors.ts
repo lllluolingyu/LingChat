@@ -1,0 +1,25 @@
+// Match the light theme in lingchat/shared/theme.css. The sky and sunset
+// shades from the illustration are darkened where they carry text.
+export const color = {
+  paper: '#FFF8F1',
+  panel: '#FFFDFA',
+  sidebar: '#EDF0FC',
+  ink: '#302E49',
+  muted: '#5F607E',
+  line: '#DADBED',
+  accent: '#465399',
+  primary: '#5262A8',
+  tint: '#E6E9FA',
+  highlight: 'rgba(111, 129, 196, 0.16)',
+  rose: '#A1415D',
+  bubble: '#FFE2DC',
+  green: '#22695D',
+  warning: '#885015',
+  danger: '#A42A47',
+  unread: '#CA435C',
+  sky: '#6F81C4',
+  sunset: '#E6897C',
+  dusk: '#93587C',
+  backdrop: 'rgba(29, 32, 53, 0.34)',
+  shadow: 'rgba(54, 52, 102, 0.14)',
+};

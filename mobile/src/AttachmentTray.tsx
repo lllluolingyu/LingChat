@@ -53,7 +53,7 @@ export function AttachmentTray({
                   style={{ width: 36, height: 36, borderRadius: 8 }}
                 />
               ) : (
-                <FileText size={22} color={color.clay} />
+                <FileText size={22} color={color.accent} />
               )}
               <View style={{ flexShrink: 1 }}>
                 <Text
@@ -100,7 +100,7 @@ export function AttachmentTray({
                 },
               ]}
             >
-              <Icon color={color.clay} size={19} />
+              <Icon color={color.accent} size={19} />
               <Text style={{ fontSize: 15, color: color.ink, fontWeight: '500' }}>{label}</Text>
             </Pressable>
           ))}
@@ -108,7 +108,7 @@ export function AttachmentTray({
       )}
       {(picking || uploading) && (
         <View style={[S.row, { paddingHorizontal: 22, paddingBottom: 8 }]}>
-          <ActivityIndicator color={color.clay} />
+          <ActivityIndicator color={color.accent} />
           <Text style={S.muted}>
             {picking ? 'Preparing attachments…' : 'Sending attachments…'}
           </Text>

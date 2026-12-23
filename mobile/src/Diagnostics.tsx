@@ -18,7 +18,7 @@ export function Connecting({
   if (!snapshot)
     return (
       <View style={[S.flex, { justifyContent: 'center', alignItems: 'center', gap: 14 }]}>
-        <ActivityIndicator color={color.clay} />
+        <ActivityIndicator color={color.accent} />
         <Text style={S.muted}>Connecting to Home…</Text>
       </View>
     );
@@ -55,7 +55,7 @@ export function Diagnostics({ timings }: { timings: Timings }) {
         onPress={() => toggle(!expanded)}
       >
         <Text style={S.link}>Connection timings</Text>
-        <Icon size={17} color={color.clay} />
+        <Icon size={17} color={color.accent} />
       </Pressable>
       {expanded && (
         <View style={S.panel}>

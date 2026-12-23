@@ -16,10 +16,12 @@ LingChat/
   tests/                # bridge tests via Starlette TestClient + a scripted fake LLM
 ```
 
-Both UIs share one design system: a warm paper-and-clay palette on flat
-backgrounds, with dark and light themes driven entirely from tokens on `:root`
-and `html[data-theme="light"]`. Interface text is set in Inter, agent replies in
-Source Serif 4, and code in JetBrains Mono; the three variable fonts are served
+Both browser UIs load their colors from [theme.css](lingchat/shared/theme.css).
+The dark theme uses a twilight blue background and the light theme uses warm
+ivory. Periwinkle highlights actions and selections, while rose tones set user
+messages apart. [LingChat Mobile](mobile/README.md) shares the light palette.
+Interface text is set in Inter, agent replies in Source Serif 4, and code in
+JetBrains Mono. The three variable fonts are served
 from `web/fonts/` (and `agentgui/web/fonts/`), so nothing is fetched from a font
 CDN at runtime. Scripts outside the Latin subsets — CJK in particular — fall
 through to the system faces named in `--sans`, `--serif`, and `--mono`.
@@ -33,7 +35,8 @@ missing translation shows up in review. Static markup is translated through
 before first paint, because it decides which CJK face the font stacks fall
 through to. The legacy `lingchat` UI is English only.
 
-Each backend carries its own mark (`agentgui/web/js/marks.js`): a radiating
+LingChat uses the app portrait for its favicon, sidebar and replies. Each
+AgentGUI backend carries its own mark (`agentgui/web/js/marks.js`), a radiating
 asterisk by default, and a six-lobe blossom for GPT-series models — every Codex
 entry, plus any LingCore profile whose name says it fronts one. The mark appears
 on the reply avatar, the empty state, the sidebar badge, and beside the model

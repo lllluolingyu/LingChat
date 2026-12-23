@@ -166,7 +166,7 @@ function Drawer({ history, current, onSelect, motion }: Props & { motion: boolea
               !error ? (
                 <View style={styles.message}>
                   {!list ? (
-                    <ActivityIndicator color={color.clay} accessibilityLabel="Loading chats" />
+                    <ActivityIndicator color={color.accent} accessibilityLabel="Loading chats" />
                   ) : (
                     <Text style={S.muted}>
                       {list.enabled
@@ -191,11 +191,11 @@ function Drawer({ history, current, onSelect, motion }: Props & { motion: boolea
                     (pressed || selected) && styles.active,
                   ]}
                 >
-                  <MessageCircle size={17} color={selected ? color.clay : color.muted} />
+                  <MessageCircle size={17} color={selected ? color.accent : color.muted} />
                   <Text numberOfLines={2} style={[S.flex, S.body, selected && styles.selected]}>
                     {item.title || 'Untitled chat'}
                   </Text>
-                  {selected && <Check size={17} strokeWidth={2.4} color={color.clay} />}
+                  {selected && <Check size={17} strokeWidth={2.4} color={color.accent} />}
                 </Pressable>
               );
             }}
@@ -207,13 +207,13 @@ function Drawer({ history, current, onSelect, motion }: Props & { motion: boolea
 }
 
 const styles = StyleSheet.create({
-  scrim: { backgroundColor: 'rgba(31,25,20,0.30)' },
+  scrim: { backgroundColor: color.backdrop },
   drawer: {
     position: 'absolute',
-    backgroundColor: color.paper,
+    backgroundColor: color.sidebar,
     borderRadius: 28,
     borderCurve: 'continuous',
-    boxShadow: '0 8px 32px rgba(40,32,20,0.16)',
+    boxShadow: `0 8px 32px ${color.shadow}`,
     paddingBottom: 16,
   },
   header: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 15, gap: 15 },
@@ -226,7 +226,7 @@ const styles = StyleSheet.create({
   },
   list: { paddingHorizontal: 10, gap: 3, paddingBottom: 8 },
   row: { minHeight: 50, paddingHorizontal: 13, paddingVertical: 10, borderRadius: 16, gap: 12 },
-  active: { backgroundColor: color.tint },
-  selected: { color: color.clay, fontWeight: '600' },
+  active: { backgroundColor: color.highlight },
+  selected: { color: color.accent, fontWeight: '600' },
   message: { gap: 10, margin: 12 },
 });
