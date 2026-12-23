@@ -3,8 +3,10 @@ import { randomUUID } from 'expo-crypto';
 import { AttachmentError, maxFiles, uploadFrame } from './attachments';
 import { readFile, type Attachments } from './useAttachments';
 import { ApiError, request } from './api';
+import type { AppActivity } from './activity';
 import type { ChatSocket } from './encrypted';
 import { connection, disconnect } from './connection';
+import { agendaMutation } from './content';
 import type { ChatCache } from './chat-cache';
 import type { Timings } from './timings';
 import {
@@ -16,12 +18,14 @@ import {
   socketOptions,
   channelTarget,
   type Frame,
+  type Row,
   type Link,
   type Approval,
   type Session,
 } from './protocol';
 
 export type ChatSessionOptions = {
+  activity: AppActivity;
   cache: ChatCache;
   timings: Timings;
   link: Link;
@@ -34,7 +38,10 @@ export type ChatSessionOptions = {
   attachments: Attachments;
   edit: (text: string) => void;
   expired: () => void;
-  syncInbox: () => void;
+  syncInbox: (changed?: boolean) => void;
+  agendaChanged: () => void;
+  verified: boolean;
+  noteSession: (id: string, title?: string) => void;
 };
 type Status = 'connecting' | 'online' | 'offline' | 'busy';
 type NativeSocket = new (
@@ -51,6 +58,7 @@ function openSocket(link: Link, session: string | null, cursor?: string): ChatSo
 
 export function useChatSession(
   {
+    activity,
     cache,
     timings,
     link,
@@ -64,6 +72,9 @@ export function useChatSession(
     edit,
     expired,
     syncInbox,
+    agendaChanged,
+    verified,
+    noteSession,
   }: ChatSessionOptions,
   {
     onSubmitted,
@@ -91,13 +102,21 @@ export function useChatSession(
     navigate.current = change;
   }, [change]);
   const [notice, setNotice] = useState('');
+  const measurement = useRef<{ id: string; start: number; received?: boolean } | null>(null);
   const [commands, setCommands] = useState<CommandHint[]>([]);
   const [title, setTitle] = useState('');
   const socket = useRef<ChatSocket | null>(null);
   const current = useRef(session);
   const sending = useRef(false);
+  const [opened] = useState(() => performance.now());
   useEffect(() => {
+    if (cache.get(current.current)?.visible.length) timings.record('Cached chat', opened);
+  }, [cache, timings, opened]);
+  useEffect(() => {
+    if (!verified) return;
     let stopped = false;
+    const visit = activity.snapshot().generation;
+    let waiting = false;
     let reconnect: ReturnType<typeof setTimeout>;
     let failures = 0;
     let timer: ReturnType<typeof setTimeout>;
@@ -105,11 +124,19 @@ export function useChatSession(
       const id = cache.outstanding(current.current)?.delivery?.id;
       if (id) dispatch({ type: 'delivery', client_id: id, state: 'unconfirmed' });
     }
-    function settle(id: string | undefined, accepted: boolean) {
-      const pending = cache.settle(current.current, id);
+    function settle(pending: Row | undefined, accepted: boolean) {
+      const id = pending?.delivery?.id;
       if (!id || !pending) return;
+      const sample = measurement.current;
+      if (accepted && sample?.id === id && !sample.received) {
+        timings.record('Receipt', sample.start);
+        sample.received = true;
+      }
       pendingUpload.current = null;
       setUploading(false);
+      if (accepted && current.current && !/^\/(status|compact)(?:\s|$)/i.test(pending.text)) {
+        noteSession(current.current);
+      }
       // Keep files and caption until Home accepts this specific upload.
       const { attachments, draft } = composer.current;
       if (accepted && cache.matchesSelection(attachments.files, id)) {
@@ -118,7 +145,12 @@ export function useChatSession(
       }
     }
     function connect() {
-      if (stopped) return;
+      if (stopped || visit !== activity.snapshot().generation) return;
+      if (!activity.snapshot().foreground) {
+        waiting = true;
+        return;
+      }
+      waiting = false;
       setState('connecting');
       const started = performance.now();
       const cursor = cache.get(current.current)?.cursor;
@@ -131,7 +163,7 @@ export function useChatSession(
       }, 20000);
       ws.onmessage = (event) => {
         if (stopped || ws !== socket.current) return;
-        let f: Frame & { title?: string };
+        let f: Frame;
         try {
           f = JSON.parse(event.data);
         } catch {
@@ -141,7 +173,12 @@ export function useChatSession(
           f = { type: 'delivery', state: 'sent', client_id: pendingUpload.current };
         }
         if (f.type === 'delivery' && (f.state === 'sent' || f.state === 'failed')) {
-          settle(f.client_id, f.state === 'sent');
+          settle(cache.settle(current.current, f.client_id), f.state === 'sent');
+        }
+        const sample = measurement.current;
+        if (sample?.received && ['text', 'tool_call', 'final'].includes(f.type)) {
+          timings.record('First response', sample.start);
+          measurement.current = null;
         }
         if (f.type === 'session_busy') {
           busy = true;
@@ -150,6 +187,7 @@ export function useChatSession(
           setState('busy');
           return;
         }
+        if (agendaMutation(f)) agendaChanged();
         if (f.type === 'hello' && f.session) {
           clearTimeout(timer);
           if (f.profile_id !== profileId) {
@@ -159,7 +197,9 @@ export function useChatSession(
             return;
           }
           try {
-            f = cache.merge(f);
+            const { frame, accepted } = cache.resume(f);
+            f = frame;
+            settle(accepted, true);
           } catch {
             ws.close();
             return;
@@ -169,24 +209,24 @@ export function useChatSession(
           failures = 0;
           setCommands(f.commands ?? []);
           current.current = f.session;
-          settle(f.last_client_id, true);
-          f.unconfirmed = cache.outstanding(f.session);
           remember(f.session);
+          noteSession(f.session, f.title ?? '');
           setTitle(f.title || 'New chat');
           setState('online');
           sending.current = !!f.running;
         } else if (f.type === 'turn_end') {
+          settle(cache.settle(current.current, f.last_client_id), true);
+          measurement.current = null;
           unconfirmed();
           pendingUpload.current = null;
           setUploading(false);
           sending.current = false;
-          syncInbox();
         } else if (f.type === 'turn_busy') {
           setNotice('Another turn started. Check the conversation before sending again.');
           ws.close();
           return;
         } else if (f.type === 'home_inbox') {
-          syncInbox();
+          syncInbox(true);
           return;
         }
         dispatch(f);
@@ -197,12 +237,17 @@ export function useChatSession(
       ws.onclose = async (e) => {
         clearTimeout(timer);
         if (stopped || busy || ws !== socket.current) return;
+        measurement.current = null;
         unconfirmed();
         pendingUpload.current = null;
         setUploading(false);
         setState('offline');
         if (e.code === 4401) {
           expired();
+          return;
+        }
+        if (!activity.snapshot().foreground) {
+          waiting = true;
           return;
         }
         // Noise authenticates the close packet. Only native HTTPS needs
@@ -220,15 +265,20 @@ export function useChatSession(
         if (!stopped) reconnect = setTimeout(connect, Math.min(15000, 1000 * 2 ** failures++));
       };
     }
+    const unsubscribe = activity.subscribe(() => {
+      if (waiting && activity.snapshot().foreground) connect();
+    });
     connect();
     return () => {
       stopped = true;
+      unsubscribe();
       clearTimeout(reconnect);
       clearTimeout(timer);
       socket.current?.close();
       socket.current = null;
     };
   }, [
+    activity,
     cache,
     timings,
     link,
@@ -236,6 +286,9 @@ export function useChatSession(
     remember,
     expired,
     syncInbox,
+    agendaChanged,
+    verified,
+    noteSession,
     profileId,
     profileChanged,
     edit,
@@ -252,8 +305,8 @@ export function useChatSession(
   }, [link, uploading]);
   const ready = state === 'online';
   useEffect(() => {
-    if (ready && !chat.running) cache.display(current.current, chat.rows);
-  }, [cache, ready, chat.rows, chat.running]);
+    if (ready) cache.display(current.current, chat.rows);
+  }, [cache, ready, chat.rows]);
   const canAttach = !uploading && !picking && !forking && files.length < maxFiles;
   const canSubmit =
     ready && !picking && !uploading && !forking && (!!draft.trim() || !!files.length);
@@ -272,11 +325,17 @@ export function useChatSession(
     }
   }
   function submitted(text: string, client_id: string) {
+    measurement.current = { id: client_id, start: performance.now() };
     const checking = isStatusCommand(commands, text);
     onSubmitted(checking);
     if (!files.length) edit('');
     setNotice('');
-    cache.track(current.current!, client_id, { role: 'user', text, attachments: files });
+    cache.track(
+      current.current!,
+      client_id,
+      { role: 'user', text, attachments: files },
+      chat.rows,
+    );
     dispatch({
       type: 'sent',
       client_id,

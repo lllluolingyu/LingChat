@@ -1,4 +1,4 @@
-import React, { useDeferredValue, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -20,24 +20,26 @@ import { MarkdownReply } from './MarkdownReply';
 import { StatusCard } from './StatusCard';
 import { runsOnSelection, serverLabel } from './protocol';
 import { type ChatSessionOptions, useChatSession } from './useChatSession';
-import { useChatHistory } from './useChatHistory';
+import type { useChatHistory } from './useChatHistory';
 import { HistoryDrawer } from './chrome/HistoryDrawer';
 import { Composer, Thread } from './chrome/ChatControls';
 
 type ConversationProps = ChatSessionOptions & {
+  retryStartup?: () => void;
   profile: string;
+  focusDraft: boolean;
   showDevice: () => void;
 };
 
 type Props = ConversationProps & {
   visit: number;
+  history: ReturnType<typeof useChatHistory>;
   selectFromHistory: (id: string | null) => void;
 };
 
 // Only the conversation is keyed. Its socket, scroll and composer reset on
 // a switch, while the same drawer stays on screen for its entire exit.
-export function Chat({ visit, selectFromHistory, ...options }: Props) {
-  const history = useChatHistory(options);
+export function Chat({ visit, selectFromHistory, history, ...options }: Props) {
   return (
     <>
       <Conversation key={visit} {...options} history={history} />
@@ -47,31 +49,39 @@ export function Chat({ visit, selectFromHistory, ...options }: Props) {
 }
 
 function Conversation({
+  retryStartup,
   showDevice,
   profile,
+  focusDraft,
   history,
   ...options
 }: ConversationProps & {
   history: ReturnType<typeof useChatHistory>;
 }) {
-  const { link, change, draft, attachments, edit } = options;
+  const { link, change, draft, attachments, edit, cache, session } = options;
   const { picking } = attachments;
   const [openingTitle] = useState(() => {
-    if (!history.visible) return;
-    if (options.session === null) return 'New chat';
+    if (session === null) return 'New chat';
     return (
-      history.list?.sessions.find((item) => item.id === options.session)?.title ||
-      'Untitled chat'
+      history.list?.sessions.find((item) => item.id === session)?.title ||
+      cache.get(session)?.title ||
+      (history.visible ? 'Untitled chat' : undefined)
     );
   });
   const insets = useSafeAreaInsets();
   const [showSources, setShowSources] = useState(false);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const bottom = useRef(true);
-  const [showJump, setShowJump] = useState(false);
+  const [reading] = useState(() => cache.get(session)?.offsetY);
+  const bottom = useRef(reading === undefined);
+  const [showJump, setShowJump] = useState(reading !== undefined);
   function followLatest() {
     if (bottom.current) scroll.current?.scrollToEnd({ animated: false });
   }
+  useEffect(() => {
+    const sub = Keyboard.addListener('keyboardDidShow', followLatest);
+    return () => sub.remove();
+  }, []);
+  const [connecting, setConnecting] = useState(false);
 
   const {
     chat,
@@ -98,11 +108,20 @@ function Conversation({
       if (checkingStatus) Keyboard.dismiss();
       else {
         bottom.current = true;
+        cache.scroll(session);
         setShowJump(false);
       }
     },
   });
   const partial = useDeferredValue(chat.partial);
+  useEffect(() => {
+    if (state !== 'connecting') {
+      setConnecting(false);
+      return;
+    }
+    const timer = setTimeout(() => setConnecting(true), 750);
+    return () => clearTimeout(timer);
+  }, [state]);
   const latestDelivery = chat.rows.at(-1)?.delivery;
   const runOnEnter = hints[0] && runsOnSelection(hints[0]);
   return (
@@ -114,6 +133,7 @@ function Conversation({
       <Thread
         scrollRef={scroll}
         jump={showJump}
+        contentOffset={reading !== undefined ? { x: 0, y: reading } : undefined}
         toolbar={{
           title:
             state === 'online'
@@ -121,14 +141,14 @@ function Conversation({
               : (
                   {
                     busy: 'Open elsewhere',
-                    connecting: openingTitle ?? 'Connecting…',
+                    connecting: title || openingTitle || 'Connecting…',
                     offline: 'Reconnecting…',
                   } as const
                 )[state],
-          profile,
+          profile: connecting && chat.rows.length ? 'Syncing…' : profile,
           onHistory: () => {
             Keyboard.dismiss();
-            history.setVisible(true);
+            history.open();
           },
           onNew: () => change(null),
           onDevice: showDevice,
@@ -138,6 +158,7 @@ function Conversation({
         onScroll={({ nativeEvent: e }) => {
           const nearBottom =
             e.contentSize.height - e.layoutMeasurement.height - e.contentOffset.y < 90;
+          cache.scroll(session, nearBottom ? undefined : Math.max(0, e.contentOffset.y));
           if (nearBottom !== bottom.current) {
             bottom.current = nearBottom;
             setShowJump(!nearBottom);
@@ -219,9 +240,18 @@ function Conversation({
                   <Button label="Deny" subtle onPress={() => decide(a, false)} />
                 </View>
               ))}
-            {state === 'connecting' && !chat.rows.length && (
-              <ActivityIndicator color={color.clay} />
-            )}
+            {state === 'connecting' &&
+              !chat.rows.length &&
+              (retryStartup ? (
+                <Button
+                  label="Retry connection"
+                  icon={RefreshCw}
+                  subtle
+                  onPress={retryStartup}
+                />
+              ) : (
+                <ActivityIndicator color={color.clay} />
+              ))}
             {state === 'offline' && (
               <Button label="Retry now" icon={RefreshCw} subtle onPress={retry} />
             )}
@@ -275,6 +305,7 @@ function Conversation({
       {state !== 'busy' && (
         <Composer
           input={{
+            autoFocus: focusDraft,
             editable: !uploading,
             onFocus: () => setShowSources(false),
             maxLength: 30000,

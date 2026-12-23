@@ -2,7 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Noise from 'noise-handshake';
 import Cipher from 'noise-handshake/cipher.js';
-import { connection, disconnect } from '../src/connection.ts';
+import {
+  connection,
+  disconnect,
+  pauseConnection,
+  resumeConnection,
+} from '../src/connection.ts';
+import { AppActivity } from '../src/activity.ts';
 import { ChatCache } from '../src/chat-cache.ts';
 
 function fixture(t) {
@@ -116,7 +122,7 @@ test('a photo spans multiple relay records and stays on its original chat', (t) 
   assert.throws(() => chat.sendFrame(frame), /closed/);
 });
 
-test('never trust unencrypted close codes, retry writes or retain a background connection', async (t) => {
+test('never trust unencrypted close codes, retry writes or retain a disconnected channel', async (t) => {
   const { opened, link, accept, sent } = fixture(t);
   const c = connection(link);
   const chat = c.chat(null);
@@ -136,6 +142,137 @@ test('never trust unencrypted close codes, retry writes or retain a background c
   disconnect(link);
   assert.equal(sent.length, 0);
   assert.ok(opened[1].closed);
+});
+
+test('a short trip away preserves one handshake, viewer, and streaming turn', async (t) => {
+  const { opened, link, sent, accept } = fixture(t);
+  const activity = new AppActivity('active');
+  const stream = connection(link);
+  const viewer = stream.chat('active');
+  const { receive, send } = accept();
+  const { id } = receive();
+  const frames = [];
+  viewer.onmessage = (e) => frames.push(JSON.parse(e.data).text);
+  send({ id, frame: { type: 'text', text: 'before' } });
+  activity.change('background', 100);
+  const quick = activity.change('active', 500);
+  assert.ok(resumeConnection(link, quick, assert.fail));
+  assert.equal(sent.length, 0);
+  activity.change('background', 1000);
+  send({ id, frame: { type: 'text', text: 'during' } });
+  const later = activity.change('active', 6500);
+  let identity;
+  assert.ok(
+    resumeConnection(link, later, (me) => {
+      identity = me;
+    }),
+  );
+  const probe = receive();
+  assert.equal(probe.method, 'GET');
+  assert.equal(probe.path, '/me');
+  send({ id: probe.id, status: 200, data: { profile_id: 'daily' } });
+  send({ id, frame: { type: 'text', text: 'after' } });
+  await Promise.resolve();
+  assert.equal(identity.profile_id, 'daily');
+  assert.equal(connection(link), stream);
+  assert.deepEqual(frames, ['before', 'during', 'after']);
+  assert.equal(opened.length, 1);
+  assert.equal(sent.length, 0);
+  activity.dispose();
+});
+
+test('resume only checks an existing idle channel and honors authenticated revocation', async (t) => {
+  const { link, opened, sent, accept } = fixture(t);
+  assert.equal(resumeConnection(link, 5000, assert.fail), false);
+  assert.equal(opened.length, 0);
+  const stream = connection(link);
+  const pending = stream.request(
+    { path: '/inbox', method: 'GET' },
+    new AbortController().signal,
+  );
+  const { send, receive } = accept();
+  const { id } = receive();
+  assert.ok(resumeConnection(link, 5000, assert.fail));
+  assert.equal(sent.length, 0);
+  send({ id, status: 200, data: {} });
+  await pending;
+  let expired = false;
+  resumeConnection(link, 5000, (me) => {
+    expired = me === undefined;
+  });
+  send({ id: receive().id, status: 401 });
+  await Promise.resolve();
+  assert.ok(expired);
+  assert.equal(opened.length, 1);
+});
+
+test('rapid switches abandon a pending probe without closing the idle socket', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { link, opened, accept } = fixture(t);
+  const channel = connection(link);
+  const { receive, send } = accept();
+  resumeConnection(link, 31_900, assert.fail);
+  const first = receive();
+  pauseConnection(link);
+  await Promise.resolve();
+  t.mock.timers.tick(5000);
+  send({ id: first.id, status: 401 });
+  assert.equal(connection(link), channel);
+  assert.equal(opened.length, 1);
+  resumeConnection(link, 299_999, assert.fail);
+  assert.equal(receive().path, '/me');
+  pauseConnection(link);
+});
+
+test('a silent stale channel retires without resending any in-flight message', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { link, opened, sent, accept } = fixture(t);
+  const chat = connection(link).chat('active');
+  let closed;
+  chat.onclose = (event) => {
+    closed = event.code;
+  };
+  const { receive } = accept();
+  receive();
+  chat.sendFrame({ type: 'user', text: 'once' });
+  receive();
+  resumeConnection(link, 5000, assert.fail);
+  assert.equal(receive().path, '/me');
+  const poll = connection(link).request(
+    { method: 'GET', path: '/inbox' },
+    new AbortController().signal,
+  );
+  assert.equal(receive().path, '/inbox');
+  t.mock.timers.tick(5000);
+  await assert.rejects(poll);
+  assert.equal(closed, 1006);
+  assert.ok(opened[0].closed);
+  assert.equal(sent.length, 0);
+  assert.equal(opened.length, 1);
+});
+
+test('a late resume check cannot disconnect an active stream or a replacement channel', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { link, opened, accept } = fixture(t);
+  const channel = connection(link);
+  channel.chat('active');
+  const { send, receive } = accept();
+  const { id } = receive();
+  resumeConnection(link, 5000, assert.fail);
+  const probe = receive();
+  send({ id, frame: { type: 'text', text: 'still streaming' } });
+  t.mock.timers.tick(5000);
+  send({ id: probe.id, status: 401 });
+  await Promise.resolve();
+  assert.equal(connection(link), channel);
+  resumeConnection(link, 6000, assert.fail);
+  assert.equal(receive().path, '/me');
+  disconnect(link);
+  const next = connection(link);
+  t.mock.timers.tick(5000);
+  assert.equal(connection(link), next);
+  assert.equal(opened.length, 2);
+  assert.ok(!opened[1].closed);
 });
 
 test('cached chat shows a local preview but only merges over the checked server prefix', () => {
@@ -192,4 +329,42 @@ test('history reads can finish while the same chat continues streaming', async (
   assert.equal(opened.length, 1);
   viewer.sendFrame({ type: 'stop' });
   assert.deepEqual(receive(), { id: chat.id, frame: { type: 'stop' } });
+});
+
+test('a timed-out preload never interrupts chat or consumes a newer request', async (t) => {
+  const { link, accept, opened } = fixture(t);
+  const c = connection(link);
+  const viewer = c.chat('active');
+  const { receive, send } = accept();
+  const chat = receive();
+  const abort = new AbortController();
+  const list = c.request({ method: 'GET', path: '/sessions' }, abort.signal);
+  const stale = receive();
+  abort.abort();
+  await assert.rejects(list);
+  const next = c.request({ method: 'GET', path: '/sessions' }, new AbortController().signal);
+  const fresh = receive();
+  send({ id: stale.id, status: 200, data: 'stale' });
+  send({ id: fresh.id, status: 200, data: 'fresh' });
+  assert.equal((await next).data, 'fresh');
+  assert.equal(opened.length, 1);
+  viewer.sendFrame({ type: 'stop' });
+  assert.deepEqual(receive(), { id: chat.id, frame: { type: 'stop' } });
+});
+
+test('chat remembers a reading position only over a verified prefix', () => {
+  const cache = new ChatCache();
+  const frame = {
+    type: 'hello',
+    session: 's',
+    title: 'Planning',
+    history: { messages: [{ role: 'user', text: 'Hi' }] },
+  };
+  cache.merge(frame);
+  cache.scroll('s', 100);
+  cache.merge({ ...frame, history: { offset: 1, messages: [] } });
+  assert.equal(cache.get('s').offsetY, 100);
+  assert.equal(cache.get('s').title, 'Planning');
+  cache.merge(frame);
+  assert.equal(cache.get('s').offsetY, undefined);
 });

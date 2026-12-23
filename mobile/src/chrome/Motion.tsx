@@ -6,6 +6,12 @@ export function PageFrame({ children }: PropsWithChildren<{ id: string }>) {
   return <View style={S.flex}>{children}</View>;
 }
 
-export function Selection(_props: { index: number; width: number }) {
-  return null;
+export function TabTrack({
+  children,
+}: PropsWithChildren<{
+  index: number;
+  count: number;
+  select: (i: number) => void;
+}>) {
+  return <View style={[S.row, S.flex, { gap: 0 }]}>{children}</View>;
 }

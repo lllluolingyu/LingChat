@@ -20,6 +20,7 @@ import {
 } from './protocol';
 import { request, saveLink } from './api';
 import { Brand, Button, S, Hills, color } from './ui';
+import { PageFrame } from './chrome/Motion';
 
 type Pending = Claim & { origin: string; deadline: number };
 export default function Pair({ paired }: { paired: (link: Link) => void }) {
@@ -134,12 +135,22 @@ export default function Pair({ paired }: { paired: (link: Link) => void }) {
     };
   }, [pending, paired]);
 
-  return (
+  const stage = pending
+    ? 'verify'
+    : invite
+      ? 'confirm'
+      : scan
+        ? 'scan'
+        : manual
+          ? 'manual'
+          : 'welcome';
+  const content = (
     <KeyboardAvoidingView
       style={S.flex}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
+        key={stage}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[S.content, { paddingTop: 22, gap: 14 }]}
       >
@@ -242,6 +253,7 @@ export default function Pair({ paired }: { paired: (link: Link) => void }) {
             <TextInput
               style={[S.input, { minHeight: 118, textAlignVertical: 'top' }]}
               value={text}
+              autoFocus
               onChangeText={setText}
               maxLength={1024}
               autoCapitalize="none"
@@ -311,4 +323,5 @@ export default function Pair({ paired }: { paired: (link: Link) => void }) {
       </ScrollView>
     </KeyboardAvoidingView>
   );
+  return <PageFrame id={stage}>{content}</PageFrame>;
 }

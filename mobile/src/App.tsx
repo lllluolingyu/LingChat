@@ -18,6 +18,7 @@ import Pair from './Pair';
 import { Chat } from './Chat';
 import { Connecting, Diagnostics } from './Diagnostics';
 import { updatePreview } from './preview';
+import { currentDay } from './content';
 import { useRemote, type RemoteOptions } from './useRemote';
 import { MaterialProvider, Material } from './chrome/Material';
 import { navigateChat } from './chrome/scenes';
@@ -80,11 +81,16 @@ export default function App() {
   );
 }
 
-function Remote({ preview, ...options }: RemoteOptions & { preview: boolean }) {
+function Remote(options: RemoteOptions) {
   const { link, profileChanged } = options;
   const {
     me,
-    active,
+    verified,
+    saved,
+    now,
+    activity,
+    retained,
+    connectionGeneration,
     cache,
     timings,
     page,
@@ -93,6 +99,7 @@ function Remote({ preview, ...options }: RemoteOptions & { preview: boolean }) {
     error,
     loading,
     draft,
+    focusDraft,
     edit,
     session,
     attachments,
@@ -100,6 +107,10 @@ function Remote({ preview, ...options }: RemoteOptions & { preview: boolean }) {
     remember,
     switchChat,
     syncInbox,
+    history,
+    agendaChanged,
+    marking,
+    closeDevice,
     refresh,
     mark,
     disconnect,
@@ -140,10 +151,9 @@ function Remote({ preview, ...options }: RemoteOptions & { preview: boolean }) {
         page !== 'chat' && (
           <PageHeader
             profile={me?.profile ?? 'Device'}
-            loading={!!me && loading === 'auto'}
-            onPress={() =>
-              select(page === 'device' ? (!me || me.today ? 'today' : 'chat') : 'device')
-            }
+            loading={verified && loading === 'auto'}
+            closing={page === 'device'}
+            onPress={page === 'device' ? closeDevice : () => select('device')}
           />
         )
       }
@@ -153,6 +163,7 @@ function Remote({ preview, ...options }: RemoteOptions & { preview: boolean }) {
       inbox={!!me?.inbox}
       unread={inbox?.unread ?? 0}
       onSelect={select}
+      closeDevice={closeDevice}
       refreshControl={
         <RefreshControl
           refreshing={loading === 'pull'}
@@ -164,8 +175,10 @@ function Remote({ preview, ...options }: RemoteOptions & { preview: boolean }) {
       }
     >
       {page === 'chat' && me ? (
-        active ? (
+        retained ? (
           <Chat
+            key={connectionGeneration}
+            activity={activity}
             visit={chat.visit}
             cache={cache}
             timings={timings}
@@ -181,6 +194,7 @@ function Remote({ preview, ...options }: RemoteOptions & { preview: boolean }) {
               switchChat(id);
             }}
             draft={draft}
+            focusDraft={focusDraft}
             attachments={attachments}
             edit={edit}
             profile={me.profile}
@@ -189,6 +203,11 @@ function Remote({ preview, ...options }: RemoteOptions & { preview: boolean }) {
             showDevice={() => select('device')}
             expired={expired}
             syncInbox={syncInbox}
+            agendaChanged={agendaChanged}
+            verified={verified}
+            retryStartup={!verified && error ? () => void refresh(true) : undefined}
+            noteSession={history.note}
+            history={history}
           />
         ) : (
           <View style={S.flex} />
@@ -226,19 +245,23 @@ function Remote({ preview, ...options }: RemoteOptions & { preview: boolean }) {
               <View style={S.spacer} />
               <Button icon={Unplug} label="Unpair this phone" onPress={confirmUnpair} subtle />
             </>
-          ) : !me ? (
-            !error &&
-            (preview ? (
-              <Connecting link={link} timings={timings} />
-            ) : (
-              <ActivityIndicator color={color.clay} />
-            ))
+          ) : !me || (!verified && page === 'today') ? (
+            <Connecting
+              snapshot={saved && currentDay(saved, now) ? saved : undefined}
+              now={now}
+              offline={!!error}
+            />
           ) : page === 'today' ? (
-            <Today data={data} ask={ask} />
+            <Today
+              data={data && currentDay(data, now) ? data : undefined}
+              now={now}
+              ask={ask}
+            />
           ) : (
             <>
               <Text style={S.title}>Inbox</Text>
               <Text style={S.muted}>Delivered to your local Home inbox</Text>
+              {!inbox && !error && <ActivityIndicator color={color.clay} />}
               {inbox && !inbox.notifications.length && (
                 <Text style={S.section}>No notifications yet</Text>
               )}
@@ -270,10 +293,13 @@ function Remote({ preview, ...options }: RemoteOptions & { preview: boolean }) {
                     {item.read_at === null && (
                       <Pressable
                         accessibilityRole="button"
-                        style={{ paddingVertical: 12 }}
+                        disabled={marking.includes(item.id)}
+                        style={{ paddingVertical: 12, minHeight: 44 }}
                         onPress={() => mark(item.id)}
                       >
-                        <Text style={S.link}>Mark read</Text>
+                        <Text style={S.link}>
+                          {marking.includes(item.id) ? 'Saving…' : 'Mark read'}
+                        </Text>
                       </Pressable>
                     )}
                   </View>
@@ -286,8 +312,16 @@ function Remote({ preview, ...options }: RemoteOptions & { preview: boolean }) {
     </Navigation>
   );
 }
-function Today({ data, ask }: { data?: Agenda; ask: (text: string) => void }) {
-  const rows = data ? timeline(data) : [];
+function Today({
+  data,
+  now,
+  ask,
+}: {
+  data?: Agenda;
+  now: number;
+  ask: (text: string) => void;
+}) {
+  const rows = data ? timeline(data, now) : [];
   const next = rows.find((r) => r.next);
   return (
     <>

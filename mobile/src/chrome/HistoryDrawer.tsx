@@ -158,6 +158,8 @@ function Drawer({ history, current, onSelect, motion }: Props & { motion: boolea
                   <Text style={S.alert}>{error}</Text>
                   <Button label="Try again" icon={RefreshCw} subtle onPress={refresh} />
                 </View>
+              ) : history.cached ? (
+                <Text style={S.muted}>Saved on this phone</Text>
               ) : undefined
             }
             ListEmptyComponent={

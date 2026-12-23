@@ -50,8 +50,10 @@ items keep a solid background. Turn on **Settings → Accessibility → Display
 while the app is open. Android, older iOS versions and clients without
 the native module use the opaque controls automatically.
 
-On iOS the tab highlight slides between destinations as the pages crossfade.
-History slides in from the left. Device opens vertically.
+On iOS, tap a tab or drag across the tab bar. The highlight follows your
+finger, and the app opens the selected tab on release. History slides in
+from the left. Device opens vertically and its close button returns to
+the tab you were using. Each tab remembers its scroll position.
 **Reduce Motion** replaces slides with a short fade and stops the highlight
 spring. A red dot at the top right of the Inbox icon indicates unread items.
 VoiceOver announces the exact count.
@@ -71,14 +73,47 @@ entrance. Neither implementation keeps a second chat connection open.
 
 ## Refresh and connection timing
 
-Use a matching LingChat host and phone build. The first refresh fetches the
-profile, Today and Inbox together. Tap the selected Today or Inbox tab again
-or pull to refresh. While waiting, the app can show the prior view. In
-**Device → Connection timings**, the newest measurements appear first.
-Startup measures the first data fetch after the app reads its pairing.
-Preview measures a local read. Chat sync means the host confirmed the phone's
-cached conversation prefix and returned the remaining messages. These numbers
-exclude native launch time and screen rendering and stay in memory on the phone.
+Use a matching LingChat host and phone build. On launch, the phone reads
+its saved view while it connects to Home. You can browse the saved Today
+preview, device details and recent chat titles during this time. Home checks
+the pairing and current profile and returns Today and Inbox together. A chat
+opens only when you visit Chat. Sending waits for its own live connection.
+
+| View | When the phone refreshes |
+| --- | --- |
+| Today | After 10 minutes, at midnight in Home's timezone, or on the next visit after a calendar, task or reminder change observed in chat. The phone updates upcoming and elapsed labels locally. |
+| Inbox | On Home change events during chat, with a 30-second fallback while the app is active. |
+| History | On first sync and when reopened after five minutes. Chat connections update titles and accepted messages move chats to the top. |
+| Device | After 24 hours or when Home returns device details during another check. |
+
+Opening Notification Center leaves the chat and connection in place. When
+the app enters the background, it pauses polling and retries. For up to five
+minutes it keeps the current viewer and connection so you can switch back
+without reloading. The chat can remain in use on the phone during this
+window. Switch tabs before leaving if you want to open it on another device
+right away.
+
+After three seconds away the phone can check an existing encrypted channel
+silently. After five minutes it releases the viewer and channel, checking the
+deadline on return if iOS suspended the app. If you use a public relay,
+[update the relay service](../docs/relay.md) so its heartbeat timeout covers
+the same window. A dropped connection can still require a new handshake.
+Cached views stay visible during a refresh. Changes made elsewhere while
+disconnected may take until the next refresh to appear. Pull to refresh,
+or tap the selected Today or Inbox tab again.
+
+**Device → Connection timings** shows the latest 16 measurements in memory.
+Socket open and Handshake are parts of the initial connection. Startup
+includes that connection and the first response after reading the pairing.
+Preview and Cached history measure time from opening the paired view until
+saved content is ready to render. Resume check measures a read on the same
+encrypted channel. Reconnect measures an access check after disconnection.
+History preload measures the list request.
+Drawer ready measures the time from tapping History until the list is ready
+to display. Chat sync means Home verified the cached conversation prefix.
+Receipt and First response both start when the phone submits a message.
+These measurements exclude native launch time and animation completion.
+No messages, credentials or timing logs are written to disk for diagnostics.
 
 On direct Wi-Fi and relay connections the phone reuses one encrypted channel
 while in the foreground. Leaving Chat releases the viewer so a browser can
@@ -87,13 +122,14 @@ profile. An edit, a rewind or a different chat can require a full refresh.
 When a connection drops, check the conversation before resending a message.
 The app never automatically resends a pending message or approval.
 
-A small encrypted preview in SecureStore can show up to three upcoming titles
-and times from the last successful Today sync while reconnecting. The preview
-is labeled with its saved time and profile. It can appear before the host
-confirms the current profile or revocation. It is only displayed on the same
-day, for up to four hours and before the recorded device expiry. Forgetting
-the connection deletes the preview. Inbox content and chat history stay out
-of this preview.
+The encrypted, device-only SecureStore preview holds device and profile
+details and up to eight recent chat IDs and shortened titles for up to
+24 hours. Titles can contain the start of your first message. Up to three
+upcoming agenda titles and times are shown only on the same day in Home's
+timezone. These saved details can appear before Home confirms the current
+profile or a revocation. The preview expires with the recorded grant at the
+latest. Forgetting the connection or detecting a profile switch clears it.
+Inbox bodies, chat transcripts, attachments and drafts stay out of this cache.
 
 ## 1. Choose a connection
 
@@ -232,6 +268,11 @@ has accepted the request and can keep working while the app is closed.
 This also applies to `/compact`. **Sending** means the phone is waiting for
 confirmation. If you see **Unconfirmed**, reconnect and check the conversation
 before resending. **Failed** means the server rejected the message.
+
+After a reconnect, the app checks recent receipts and restores the saved
+conversation. If Home restarted and lost the receipt, the app checks for
+a new occurrence of the same text and attachment names and sizes before
+showing a pending copy. Only a matching receipt clears a file selection.
 
 In Chat, type `/` to see commands available on your computer. Tap a suggestion
 marked **Run ↵** to run it immediately. Return runs the first suggestion when

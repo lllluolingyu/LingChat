@@ -31,3 +31,10 @@ export function shouldSwitchChat(
 ): selection is string | null {
   return selection !== undefined && (selection === null || selection !== current);
 }
+
+// Fractional tab positions let the highlight follow the finger while the
+// actual screen, keyboard and chat socket stay in place until release.
+export function tabPosition(x: number, width: number, count: number, rtl: boolean) {
+  const raw = (x / width) * count - 0.5;
+  return Math.max(0, Math.min(count - 1, rtl ? count - 1 - raw : raw));
+}

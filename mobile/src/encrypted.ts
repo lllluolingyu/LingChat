@@ -1,6 +1,7 @@
 import Noise from 'noise-handshake';
 import Cipher from 'noise-handshake/cipher.js';
 import { api, channelTarget, validLink, type Link } from './protocol.ts';
+import { linkTimings } from './timings.ts';
 
 // Mirrors lingchat/encrypted.py. The outer socket is untrusted. Never place a token,
 // session ID, or invitation in the URL, headers, or initial handshake message.
@@ -36,6 +37,9 @@ export function openChannel(link: Link, ready: (channel: ChatSocket) => void): C
   let tx: Cipher | undefined;
   let chunks: Uint8Array[] = [];
   let total = 0;
+  const timings = linkTimings.get(link);
+  const started = performance.now();
+  let opened = started;
   const ws = new WebSocket(
     'route' in target
       ? 'wss://' + target.address + '/relay/v1'
@@ -76,6 +80,8 @@ export function openChannel(link: Link, ready: (channel: ChatSocket) => void): C
   ws.onopen = () => {
     try {
       if (stopped) return;
+      opened = performance.now();
+      timings?.record('Socket open', started);
       if ('route' in target) ws.send('join ' + target.route);
       ws.send(noise.send());
     } catch {
@@ -99,6 +105,7 @@ export function openChannel(link: Link, ready: (channel: ChatSocket) => void): C
         if (data.length !== 48 || noise.recv(data).length || !noise.complete) throw new Error();
         rx = new Cipher(noise.rx);
         tx = new Cipher(noise.tx);
+        timings?.record('Handshake', opened);
         ready(channel);
         return;
       }

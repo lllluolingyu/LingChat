@@ -1,8 +1,10 @@
 import { openChannel, type ChatSocket, type Request } from './encrypted.ts';
-import type { Link } from './protocol.ts';
+import { channelTarget, type Link, type Me } from './protocol.ts';
+import { linkTimings } from './timings.ts';
 
 type Response = { status: number; data: unknown };
 type Pending = {
+  read: boolean;
   resolve: (response: Response) => void;
   fail: () => void;
 };
@@ -13,7 +15,7 @@ type Viewer = {
 };
 const connections = new WeakMap<Link, Connection>();
 
-// Only the paired foreground app owns a connection. Invitations use a different
+// Only the paired app owns a connection. Invitations use a different
 // credential and stay on their dedicated one-shot channel.
 export function connection(link: Link): Connection {
   let current = connections.get(link);
@@ -27,11 +29,27 @@ export function disconnect(link: Link) {
   connections.get(link)?.close();
 }
 
+export function pauseConnection(link: Link) {
+  connections.get(link)?.stopProbe();
+}
+
+// A socket can still appear open after the phone changed networks. Check
+// only the retained encrypted channel. Never create a connection for a probe.
+export function resumeConnection(link: Link, elapsed: number, check: (me?: Me) => void) {
+  if (!channelTarget(link.origin)) return true;
+  const current = connections.get(link);
+  if (!current) return false;
+  if (elapsed >= 3000) current.probe(check);
+  return true;
+}
+
 class Connection {
   private channel: ChatSocket;
   private next = 1;
   private ready = false;
   private stopped = false;
+  private received = 0;
+  private probeController?: AbortController;
   private pending = new Map<number, Pending>();
   private queue = new Map<number, Request>();
   private viewer?: Viewer;
@@ -48,6 +66,7 @@ class Connection {
     this.channel.onmessage = (event) => {
       if (this.stopped) return;
       const message = JSON.parse(event.data);
+      this.received++;
       const { id } = message;
       const pending = this.pending.get(id);
       if (pending && typeof message.status === 'number') {
@@ -69,6 +88,41 @@ class Connection {
     this.channel.onclose = this.channel.onerror = () => this.close();
   }
 
+  stopProbe() {
+    this.probeController?.abort();
+    this.probeController = undefined;
+  }
+
+  probe(check: (me?: Me) => void) {
+    if (!this.ready || this.stopped || this.pending.size) return;
+    const controller = new AbortController();
+    this.probeController = controller;
+    const before = this.received;
+    const start = performance.now();
+    const timer = setTimeout(() => {
+      // An Inbox poll can also be due on resume. Two stalled reads must
+      // not mask a dead socket, but protect writes and active streams.
+      if (this.probeController !== controller || this.stopped) return;
+      if (this.received === before && [...this.pending.values()].every((p) => p.read))
+        this.close();
+      else controller.abort();
+    }, 5000);
+    void this.request({ method: 'GET', path: '/me' }, controller.signal)
+      .then(
+        (response) => {
+          if (this.stopped) return;
+          linkTimings.get(this.link)?.record('Resume check', start);
+          if (response.status === 401) check();
+          else if (response.status === 200 && response.data) check(response.data as Me);
+        },
+        () => {},
+      )
+      .finally(() => {
+        clearTimeout(timer);
+        if (this.probeController === controller) this.probeController = undefined;
+      });
+  }
+
   private start(id: number, request: Request) {
     if (!this.ready) {
       this.queue.set(id, request);
@@ -86,9 +140,24 @@ class Connection {
         return;
       }
       const id = this.next++;
-      const abort = () => this.close();
+      const abort = () => {
+        // A late read has its own id. Drop its reply without disconnecting a
+        // live chat or other requests. A stalled, unused channel can retire.
+        if (
+          request.method !== 'GET' ||
+          (signal !== this.probeController?.signal && !this.viewer && this.pending.size === 1)
+        ) {
+          this.close();
+          return;
+        }
+        const pending = this.pending.get(id);
+        this.pending.delete(id);
+        this.queue.delete(id);
+        pending?.fail();
+      };
       const cleanup = () => signal.removeEventListener('abort', abort);
       this.pending.set(id, {
+        read: request.method === 'GET',
         resolve: (response) => {
           cleanup();
           resolve(response);

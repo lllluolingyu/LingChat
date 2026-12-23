@@ -1,6 +1,7 @@
-import React, { useState, type ReactNode } from 'react';
+import React, { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -133,6 +134,14 @@ export function Composer({
   enabled,
   onPress,
 }: ComposerProps) {
+  const field = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const { autoFocus, ...fieldProps } = input;
+  useEffect(() => {
+    if (!autoFocus) return;
+    // Keep the iOS keyboard out of the page's transition snapshot.
+    const timer = setTimeout(() => field.current?.focus(), Platform.OS === 'ios' ? 260 : 0);
+    return () => clearTimeout(timer);
+  }, [autoFocus]);
   return (
     <View style={[S.row, styles.composer]}>
       <Material radius={28} solid={styles.solidComposer} />
@@ -144,7 +153,8 @@ export function Composer({
         onPress={onAttach}
       />
       <TextInput
-        {...input}
+        ref={field}
+        {...fieldProps}
         multiline
         placeholder="Message LingChat…"
         placeholderTextColor={color.muted}

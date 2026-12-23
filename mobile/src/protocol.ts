@@ -221,8 +221,10 @@ export function commandHints(commands: CommandHint[], draft: string): CommandHin
 }
 export type Frame = {
   type: string;
+  title?: string;
   client_id?: string;
   last_client_id?: string;
+  recent_client_ids?: string[];
   active_command?: string;
   unconfirmed?: Row;
   state?: DeliveryState;
@@ -383,7 +385,11 @@ export function reduce(chat: Chat, f: Frame): Chat {
       };
     case 'turn_end':
       return {
-        ...chat,
+        ...updateDelivery(chat, {
+          type: 'delivery',
+          client_id: f.last_client_id,
+          state: 'sent',
+        }),
         statusDelivery: undefined,
         running: false,
         checkingStatus: false,
@@ -396,7 +402,7 @@ export function reduce(chat: Chat, f: Frame): Chat {
   }
 }
 
-export function timeline(data: Agenda) {
+export function timeline(data: Agenda, now?: number) {
   const events = (data.calendar?.events ?? []).map((e) => ({
     title: e.title,
     time: e.timing === 'all_day' ? 'All day' : e.start.slice(11, 16),
@@ -408,9 +414,14 @@ export function timeline(data: Agenda) {
           : e.end.includes('T')
             ? 'Until ' + e.end.slice(11, 16)
             : '',
-    elapsed: e.timing === 'elapsed',
-    next: e.timing === 'upcoming',
+    elapsed:
+      e.timing === 'elapsed' ||
+      (now !== undefined &&
+        ['upcoming', 'in_progress'].includes(e.timing) &&
+        Date.parse(e.end) <= now),
+    next: e.timing === 'upcoming' && (now === undefined || Date.parse(e.start) > now),
     startsAt: Date.parse(e.start),
+    until: ['upcoming', 'in_progress'].includes(e.timing) ? Date.parse(e.end) : undefined,
     kind: 'event' as const,
   }));
   const reminders = (data.reminders?.items ?? []).map((r) => ({
@@ -420,6 +431,7 @@ export function timeline(data: Agenda) {
     elapsed: false,
     next: false,
     startsAt: Date.parse(r.at),
+    until: Date.parse(r.at),
     kind: 'reminder' as const,
   }));
   return [...events, ...reminders].sort((a, b) =>

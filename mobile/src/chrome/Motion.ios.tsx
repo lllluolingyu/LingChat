@@ -9,13 +9,15 @@ import {
   Animated,
   Easing,
   I18nManager,
+  PanResponder,
+  View,
   StyleSheet,
   useAnimatedValue,
   type ViewProps,
 } from 'react-native';
 import { requireNativeView, requireOptionalNativeModule } from 'expo';
 import { S } from '../ui';
-import { nextScene, type Scene } from './scenes';
+import { nextScene, tabPosition, type Scene } from './scenes';
 import { useMotion } from './useMotion';
 
 const NativeFrame = requireOptionalNativeModule('LingChatMotion')
@@ -68,44 +70,101 @@ function ClientFrame({ scene, children }: PropsWithChildren<{ scene: Scene }>) {
   );
 }
 
-// One continuous highlight. A second tap redirects the spring from its
-// current presentation position, without waiting for the first animation.
-export function Selection({ index, width }: { index: number; width: number }) {
+// Taps stay with the tab buttons. Take over only intentional horizontal
+// drags and switch pages once, on release, even if the finger crosses Chat.
+export function TabTrack({
+  children,
+  index,
+  count,
+  select,
+}: PropsWithChildren<{ index: number; count: number; select: (i: number) => void }>) {
   const motion = useMotion();
-  const position = useAnimatedValue(index);
+  const track = useRef<React.ComponentRef<typeof View>>(null);
+  const left = useRef(0);
+  const callback = useRef(select);
+  callback.current = select;
+  const [width, setWidth] = useState(0);
+  const position = useAnimatedValue(Math.max(index, 0));
+  const stretched = useAnimatedValue(1);
+  const rtl = I18nManager.isRTL;
   const translateX = useMemo(
-    () => Animated.multiply(position, I18nManager.isRTL ? -width : width),
-    [position, width],
+    () => Animated.multiply(position, (rtl ? -width : width) / count),
+    [position, width, count, rtl],
   );
-  useLayoutEffect(() => {
-    if (!motion) {
-      position.setValue(index);
-      return;
-    }
-    Animated.spring(position, {
-      toValue: index,
-      stiffness: 440,
-      damping: 34,
-      mass: 0.85,
-      useNativeDriver: true,
-      isInteraction: false,
-    }).start();
-  }, [index, motion, position]);
+  const settle = useMemo(
+    () => (destination: number) => {
+      const spring = (value: Animated.Value, toValue: number) => {
+        if (!motion) return value.setValue(toValue);
+        Animated.spring(value, {
+          toValue,
+          stiffness: 440,
+          damping: 35,
+          mass: 0.85,
+          useNativeDriver: true,
+          isInteraction: false,
+        }).start();
+      };
+      spring(position, Math.max(0, destination));
+      spring(stretched, 1);
+    },
+    [motion, position, stretched],
+  );
+  useLayoutEffect(() => settle(index), [index, settle]);
+  const pan = useMemo(() => {
+    const at = (x: number) => tabPosition(x - left.current, width, count, rtl);
+    return PanResponder.create({
+      onStartShouldSetPanResponderCapture: () => {
+        track.current?.measureInWindow((x) => {
+          left.current = x;
+        });
+        return false;
+      },
+      onMoveShouldSetPanResponderCapture: (_, { dx, dy, numberActiveTouches }) =>
+        index >= 0 &&
+        count > 1 &&
+        width > 0 &&
+        numberActiveTouches === 1 &&
+        Math.abs(dx) > 7 &&
+        Math.abs(dx) > Math.abs(dy) * 1.4,
+      onPanResponderGrant: () => {
+        if (motion) stretched.setValue(1.075);
+      },
+      onPanResponderMove: (_, { moveX }) => {
+        const value = at(moveX);
+        position.setValue(motion ? value : Math.round(value));
+      },
+      onPanResponderRelease: (_, { moveX }) => {
+        const next = Math.round(at(moveX));
+        if (next === index) settle(index);
+        else callback.current(next);
+      },
+      onPanResponderTerminate: () => settle(index),
+    });
+  }, [count, index, motion, position, rtl, settle, stretched, width]);
+
   return (
-    <Animated.View
-      pointerEvents="none"
-      style={[
-        styles.selection,
-        {
-          width,
-          transform: [{ translateX }],
-        },
-      ]}
-    />
+    <View
+      ref={track}
+      {...pan.panHandlers}
+      style={styles.track}
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+    >
+      {index >= 0 && width > 0 && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.selection,
+            { width: width / count, transform: [{ translateX }, { scaleX: stretched }] },
+          ]}
+        />
+      )}
+      {children}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  track: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   selection: {
     position: 'absolute',
     start: 0,

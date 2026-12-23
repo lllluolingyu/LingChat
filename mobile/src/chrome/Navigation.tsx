@@ -1,4 +1,4 @@
-import React, { useState, type ReactNode } from 'react';
+import React, { useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -8,9 +8,9 @@ import {
   View,
   type ScrollViewProps,
 } from 'react-native';
-import { ChevronDown, Inbox, MessageCircle, Sun } from 'lucide-react-native';
+import { ChevronDown, Inbox, MessageCircle, Sun, X } from 'lucide-react-native';
 import { Brand, S, color } from '../ui';
-import { PageFrame, Selection } from './Motion';
+import { PageFrame, TabTrack } from './Motion';
 import { sceneId, type Destination } from './scenes';
 import { Material, useGlass } from './Material';
 
@@ -30,15 +30,18 @@ type Props = {
   inbox: boolean;
   unread: number;
   onSelect: (tab: Tab) => void;
+  closeDevice: () => void;
   refreshControl?: ScrollViewProps['refreshControl'];
 };
 
 export function PageHeader({
   profile,
+  closing,
   loading,
   onPress,
 }: {
   profile: string;
+  closing: boolean;
   loading: boolean;
   onPress: () => void;
 }) {
@@ -49,7 +52,7 @@ export function PageHeader({
       <Pressable
         style={[S.row, styles.profile, glass && { paddingHorizontal: 15 }]}
         accessibilityRole="button"
-        accessibilityLabel="Device settings"
+        accessibilityLabel={closing ? 'Close device settings' : 'Device settings'}
         onPress={onPress}
       >
         <Material radius={22} interactive />
@@ -57,7 +60,11 @@ export function PageHeader({
         <Text numberOfLines={1} style={[S.muted, { flexShrink: 1 }]}>
           {profile}
         </Text>
-        <ChevronDown color={color.muted} size={16} />
+        {closing ? (
+          <X color={color.muted} size={19} />
+        ) : (
+          <ChevronDown color={color.muted} size={16} />
+        )}
       </Pressable>
     </View>
   );
@@ -75,24 +82,35 @@ export function Navigation({
   inbox,
   unread,
   onSelect,
+  closeDevice,
   refreshControl,
 }: Props) {
   const glass = useGlass();
   const [height, setHeight] = useState(0);
-  const [width, setWidth] = useState(0);
+  const positions = useRef<Partial<Record<Destination, number>>>({});
+  const initialOffset = useMemo(
+    () => ({ x: 0, y: positions.current[current] ?? 0 }),
+    [current],
+  );
   const floating = showTabs && glass;
   const items = tabs.filter(({ id }) =>
     id === 'today' ? today : id === 'inbox' ? inbox : true,
   );
   const index = items.findIndex(({ id }) => id === current);
   return (
-    <View style={S.flex}>
+    <View style={S.flex} onAccessibilityEscape={current === 'device' ? closeDevice : undefined}>
       <PageFrame id={sceneId(current, chatPage, showTabs)}>
         {header}
         {current === 'chat' ? (
           <View style={[S.flex, floating && { paddingBottom: height + 4 }]}>{children}</View>
         ) : (
           <ScrollView
+            key={current}
+            contentOffset={initialOffset}
+            onScroll={({ nativeEvent }) => {
+              positions.current[current] = Math.max(0, nativeEvent.contentOffset.y);
+            }}
+            scrollEventThrottle={80}
             contentContainerStyle={[S.content, floating && { paddingBottom: height + 24 }]}
             scrollIndicatorInsets={floating ? { bottom: height + 8 } : undefined}
             refreshControl={refreshControl}
@@ -113,13 +131,7 @@ export function Navigation({
           accessibilityRole="tablist"
         >
           {glass && <Material radius={36} />}
-          <View
-            style={[S.row, S.flex, styles.track]}
-            onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-          >
-            {index >= 0 && width > 0 && (
-              <Selection width={width / items.length} index={index} />
-            )}
+          <TabTrack index={index} count={items.length} select={(i) => onSelect(items[i].id)}>
             {items.map(({ id, label, icon: Icon }, i) => {
               const selected = i === index;
               const ink = selected ? color.clay : color.muted;
@@ -152,7 +164,7 @@ export function Navigation({
                 </Pressable>
               );
             })}
-          </View>
+          </TabTrack>
         </View>
       )}
     </View>
@@ -162,7 +174,6 @@ export function Navigation({
 const styles = StyleSheet.create({
   profile: { flexShrink: 1, minHeight: 44 },
   flat: { borderTopWidth: 1, borderColor: color.line, paddingVertical: 6 },
-  track: { gap: 0 },
   dock: { width: '92%', alignSelf: 'center', padding: 5, gap: 0, marginBottom: 4 },
   floating: { position: 'absolute', bottom: 0 },
   item: {
