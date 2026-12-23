@@ -443,8 +443,11 @@ letters, digits, underscores or hyphens. Both servers return
 rejection. A later execution error leaves the receipt unchanged. A live
 session remembers the last 32 accepted IDs in memory and acknowledges a
 duplicate without running it again. This does not survive a server restart.
-On reconnect, `hello.last_client_id` identifies the latest accepted submission
-with an ID. `hello.active_command` identifies a running session command such
+`hello.last_client_id` and `turn_end.last_client_id` identify the latest
+accepted submission with an ID. When the session remembers multiple IDs,
+`hello.recent_client_ids` includes them so a later turn cannot hide an
+earlier receipt. Match the pending ID before treating either frame as a
+receipt. `hello.active_command` identifies a running session command such
 as `/compact` that has no saved transcript row.
 
 Server → client: `hello` (incl. `session`, `title`, `event_cursor`), `session_busy`,

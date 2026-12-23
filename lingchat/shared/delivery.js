@@ -1,3 +1,5 @@
+import { attachmentSize } from "./attachments.js";
+
 // One outstanding input per viewer. Never infer acceptance from the socket
 // write, a streamed reply, or another turn's receipt.
 export function newClientId() {
@@ -27,6 +29,20 @@ const icons = {
 
 export function createDelivery(t) {
   let current = null;
+  const messages = new WeakMap();
+
+  // Compare only saved user rows, excluding the optimistic bubble itself.
+  // Count occurrences so sending the same text twice remains possible.
+  function occurrences(row) {
+    const target = messages.get(row);
+    if (!target) return 0;
+    let count = 0;
+    for (const saved of document.querySelectorAll("#thread .row.user[data-seq]")) {
+      const entry = messages.get(saved);
+      if (entry?.text === target.text && entry.files === target.files) count++;
+    }
+    return count;
+  }
 
   function paint(el, state) {
     el.dataset.state = state;
@@ -54,7 +70,11 @@ export function createDelivery(t) {
   return {
     // Stored messages are already on the server. Keep their receipt visible
     // even when Edit and Fork are hidden during generation.
-    decorate(row) {
+    decorate(row, text, attachments) {
+      messages.set(row, {
+        text: text || "",
+        files: JSON.stringify(attachments.map(file => [file.name, attachmentSize(file)])),
+      });
       const footer = document.createElement("div");
       footer.className = "user-meta";
       const actions = row.querySelector(".user-actions");
@@ -71,7 +91,7 @@ export function createDelivery(t) {
       if (!row) document.querySelector(".composer-inner").prepend(el);
       el.setAttribute("role", "status");
       paint(el, "sending");
-      current = { session, id, el, row };
+      current = { session, id, el, row, previous: occurrences(row) };
     },
     receive(id, state) {
       if (!current || current.id !== id || !["sent", "failed"].includes(state)) return false;
@@ -87,9 +107,11 @@ export function createDelivery(t) {
         clear();
         return;
       }
-      if (current.id === hello.last_client_id) paint(current.el, "sent");
+      if (current.id === hello.last_client_id || hello.recent_client_ids?.includes(current.id))
+        paint(current.el, "sent");
       // The server replays accepted rows and any active /compact.
-      if (current.el.dataset.state === "sent") {
+      if (current.el.dataset.state === "sent" ||
+          (current.el.dataset.state !== "failed" && occurrences(current.row) > current.previous)) {
         clear();
         return;
       }
@@ -99,11 +121,12 @@ export function createDelivery(t) {
         thread.appendChild(current.row);
       }
     },
-    finish() {
+    finish(lastClientId) {
       // A rejected message has no saved row. Keep it and the server's error
       // visible instead of losing both to the normal post-turn reload.
       const failed = current?.el.dataset.state === "failed";
-      if (current?.el.dataset.state === "sending") paint(current.el, "unconfirmed");
+      if (current && ["sending", "unconfirmed"].includes(current.el.dataset.state))
+        paint(current.el, current.id && lastClientId === current.id ? "sent" : "unconfirmed");
       clear();
       return failed;
     },

@@ -61,6 +61,12 @@ const english = (key, values = {}) => ({
   "composer.no_images": "This backend does not support image attachments.",
 })[key] || key;
 
+export function attachmentSize({ size, data = "" }) {
+  if (Number.isSafeInteger(size)) return size;
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  return Math.floor((data.length * 3) / 4) - padding;
+}
+
 export function readDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -84,11 +90,7 @@ export function createAttachmentQueue({
   let tail = Promise.resolve();
 
   function totalBytes() {
-    return items.reduce((total, attachment) => {
-      const data = attachment.data || "";
-      const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
-      return total + Math.floor((data.length * 3) / 4) - padding;
-    }, 0);
+    return items.reduce((total, attachment) => total + attachmentSize(attachment), 0);
   }
 
   async function addBatch(files, gen) {

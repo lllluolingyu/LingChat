@@ -305,7 +305,7 @@ export function addUserMessage(text, attachments = [], synthetic = false, seq = 
     actions.append(edit, forkButton(seq, text));
     r.appendChild(actions);
   }
-  if (!synthetic) delivery.decorate(r);
+  if (!synthetic) delivery.decorate(r, text, attachments);
   scrollToBottom();
   return r;
 }

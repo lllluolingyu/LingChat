@@ -153,8 +153,9 @@ async def test_mobile_stream_lifecycle(
                 "state": "sent",
                 "client_id": "ios-1",
             }
-            while (await p.receive())["frame"]["type"] != "turn_end":
+            while (end := (await p.receive())["frame"])["type"] != "turn_end":
                 pass
+            assert end["last_client_id"] == "ios-1"
             await p.write(
                 method="POST",
                 path=f"/sessions/{sid}/fork",

@@ -515,7 +515,8 @@ async def test_delivery_is_admission_not_completion_and_survives_reattach(live_a
             }
             assert (await ws.recv())["type"] == "turn_busy"
             gate.set()
-            await ws.until("turn_end")
+            end = (await ws.until("turn_end"))[-1]
+            assert end["last_client_id"] == "phone-1"
             await wait_until(
                 lambda: (
                     not runtime_task(runtime, gui) or runtime_task(runtime, gui).done()
@@ -567,6 +568,22 @@ async def test_rejected_upload_and_transient_command_receipts(live_app):
                 hello["history"]
             )
         assert not fake.messages
+
+
+async def test_reconnect_after_newer_turn_preserves_older_receipt(live_app):
+    app, new_session, _, _ = live_app([{"text": "done"}])
+    sid = new_session()
+    async with app.router.lifespan_context(app):
+        async with Socket(app, sid) as ws:
+            await ws.recv()
+            for ident, text in [("first", "hello"), ("later", "/status")]:
+                await ws.send({"type": "user", "client_id": ident, "text": text})
+                assert (await ws.until("turn_end"))[-1]["last_client_id"] == ident
+        async with Socket(app, sid) as ws:
+            hello = await ws.recv()
+            assert hello["last_client_id"] == "later"
+            assert hello["recent_client_ids"] == ["first", "later"]
+            assert "client_id" not in str(hello["history"])
 
 
 async def test_close_immediately_on_compact_receipt_and_reopen_during_work(

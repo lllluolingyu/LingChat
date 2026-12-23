@@ -134,6 +134,11 @@ class LiveChannel:
                     **(
                         {"last_client_id": self._accepted[-1]} if self._accepted else {}
                     ),
+                    **(
+                        {"recent_client_ids": list(self._accepted)}
+                        if len(self._accepted) > 1
+                        else {}
+                    ),
                     "history": self.history if self.history is not None else history(),
                     "replay": list(self.frames),
                     "running": self.history is not None,
@@ -166,6 +171,10 @@ class LiveChannel:
                 else:
                     self.frames.append(dict(wire))
             if end_turn:
+                # A client may have missed the separate delivery frame.
+                # Only an exact ID match confirms an outstanding submission.
+                if self._accepted:
+                    wire = {**wire, "last_client_id": self._accepted[-1]}
                 self.history = None
                 self.command = None
                 self.frames = []

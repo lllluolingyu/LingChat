@@ -336,7 +336,7 @@ function handle(msg) {
       finalizeAgentMessage();
       hideTyping();
       setTurnActive(false);
-      const rejected = delivery.finish();
+      const rejected = delivery.finish(msg.last_client_id);
       if (statusCard.finish() || rejected) break;
       {
         const notes = pendingTurnNotes;
