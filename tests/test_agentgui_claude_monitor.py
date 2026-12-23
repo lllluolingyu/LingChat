@@ -235,3 +235,63 @@ async def test_shutdown_denies_detached_native_approval_and_reaps_cli(monitor_ap
     assert runtime.backend.reader.done()
     assert runtime.native_task.done()
     assert process.returncode is not None
+
+
+@pytest.mark.parametrize("failure", [ValueError, BrokenPipeError])
+async def test_native_submission_requires_acceptance_before_receipt(
+    monitor_app, monkeypatch, failure
+):
+    app, sid, _, _ = monitor_app
+    async with app.router.lifespan_context(app), Socket(app, sid) as ws:
+        await ws.recv()
+        runtime = app.state.sessions[sid]
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def reject(_turn):
+            entered.set()
+            await release.wait()
+            raise failure("native backend refused input")
+
+        monkeypatch.setattr(runtime.native, "submit", reject)
+        await ws.send({"type": "user", "text": "rejected", "client_id": "native-1"})
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            assert runtime.busy
+            assert not any(f["type"] == "user" for f in frames(app, sid))
+        finally:
+            release.set()
+        assert await ws.recv() == {
+            "type": "delivery",
+            "client_id": "native-1",
+            "state": "failed",
+        }
+        await ws.until("turn_end")
+        assert not any(f["type"] == "user" for f in frames(app, sid))
+        assert not runtime.busy
+        assert runtime.channel.history is None
+
+
+async def test_immediate_native_response_follows_receipt(monitor_app, monkeypatch):
+    app, sid, _, _ = monitor_app
+    async with app.router.lifespan_context(app), Socket(app, sid) as ws:
+        await ws.recv()
+        runtime = app.state.sessions[sid]
+        submit = runtime.native.submit
+
+        async def delayed_return(turn):
+            await submit(turn)
+            await wait_until(lambda: runtime.native.responding)
+
+        monkeypatch.setattr(runtime.native, "submit", delayed_return)
+        await ws.send({"type": "user", "text": "hello", "client_id": "native-2"})
+        assert await ws.recv() == {
+            "type": "delivery",
+            "client_id": "native-2",
+            "state": "sent",
+        }
+        request = (await ws.until("approval"))[-1]
+        await ws.send(
+            {"type": "approval_response", "id": request["id"], "decision": "deny"}
+        )
+        await ws.until("turn_end")
+        assert frames(app, sid)[0]["text"] == "hello"

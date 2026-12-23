@@ -7,6 +7,7 @@
 // Plain ES modules, no build step: the browser loads this file directly.
 
 import { createAttachmentQueue } from "/shared/attachments.js";
+import { newClientId } from "/shared/delivery.js";
 import { createCommandMenu } from "/shared/command-menu.js";
 import { createStatusCard } from "/shared/status-card.js";
 import { createHomeInbox } from "/shared/home-inbox.js";
@@ -48,6 +49,7 @@ import {
   addPluginNote,
   addToolCard,
   addUserMessage,
+  delivery,
   appendAgentText,
   attachmentLabel,
   clearThread,
@@ -216,6 +218,8 @@ function handle(msg) {
       transcriptSyncing = false;
       resetConfirms();
       renderSnapshot(msg.history || {});
+      if (msg.active_command === "/compact") addUserMessage("/compact");
+      delivery.reconnect(msg);
       setTurnActive(Boolean(msg.running));
       if (msg.running) showTyping();
       for (const event of msg.replay || []) handle(event);
@@ -234,6 +238,9 @@ function handle(msg) {
       }
       break;
     }
+    case "delivery":
+      if (delivery.receive(msg.client_id, msg.state)) showTyping();
+      break;
     case "turn_busy":
       addNote("error", t("note.turn_busy"));
       break;
@@ -312,9 +319,11 @@ function handle(msg) {
       addNote("system", msg.reason || t("note.stopped"));
       break;
     case "edit_accepted":
+      delivery.receive(null, "sent");
       showTyping();
       break;
     case "edit_rejected":
+      delivery.clear();
       hideTyping();
       reloadTranscript({
         kind: "error",
@@ -346,7 +355,8 @@ function handle(msg) {
       finalizeAgentMessage();
       hideTyping();
       setTurnActive(false);
-      if (statusCard.finish()) break;
+      const rejected = delivery.finish();
+      if (statusCard.finish() || rejected) break;
       resetConfirms();
       reloadTranscript(commandNote);
       commandNote = null;
@@ -425,11 +435,13 @@ function send() {
     !socketOpen()
   ) return;
   const batch = attachments.items;
-  if (!wsSend({ type: "user", text, attachments: batch })) return;
+  const client_id = newClientId();
+  if (!wsSend({ type: "user", client_id, text, attachments: batch })) return;
 
   const checking = statusCard.begin(text);
+  const row = checking ? null : addUserMessage(text, batch);
+  delivery.begin(getSessionId(), client_id, row);
   if (!checking) {
-    addUserMessage(text, batch);
     finalizeAgentMessage();
     stickToBottom();
   }
@@ -439,7 +451,6 @@ function send() {
   autosize();
   updateSendState();
   setTurnActive(true);
-  if (!checking) showTyping();
 }
 
 stopEl.addEventListener("click", () => {
@@ -447,9 +458,10 @@ stopEl.addEventListener("click", () => {
   stopEl.disabled = true;
 });
 
-setEditHandler((seq, text) => {
+setEditHandler((seq, text, row) => {
   if (turnActive || transcriptSyncing || attachments.busy || !socketOpen()) return false;
   if (!wsSend({ type: "edit", seq, text })) return false;
+  delivery.begin(getSessionId(), null, row);
 
   setTurnActive(true);
   return true;
@@ -580,6 +592,7 @@ initConnection({
   onMessage: handle,
   onConnectedChange: (c) => {
     connected = c;
+    if (!c) delivery.interrupt();
     if (!c) selectInbox(null);
     if (!c) attachments.reset();
     if (!c) { setTurnActive(false); resetConfirms(); }

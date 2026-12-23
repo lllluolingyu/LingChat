@@ -316,6 +316,14 @@ Fork is conversation-only: both branches use the same profile workspace and
 see the same files/tool side effects. Stored attachment payloads are copied into
 the fork's SQLite rows; workspace files are not snapshotted.
 
+In LingChat, AgentGUI and the mobile app, **Sending** means the message is
+waiting for the server's acknowledgement. **✓ Sent** means the server has
+accepted the turn. You can close the viewer at that point, including during
+`/compact`. Watch the reply for the result. **Failed** means the server
+refused the input. **Unconfirmed** means the connection dropped before a
+receipt arrived. Reconnect and check the conversation before trying again.
+Clients never automatically resubmit a message.
+
 Both LingChat and AgentGUI keep sessions alive in the server when a tab closes,
 reloads, disconnects, or switches to another conversation. Model turns and
 background commands keep progressing. Reconnecting attaches to the same runtime
@@ -418,7 +426,7 @@ authoritative id, current `event_cursor`, and a `limits` object sourced from
 LingCore's attachment constants, with `max_attachments`, `image_max_bytes`,
 `file_max_bytes`, and `total_max_bytes` fields). REST calls send the same token
 in `X-LingChat-Token`.
-Client → server: `{type:"user", text, attachments?}`, `{type:"stop"}`,
+Client → server: `{type:"user", text, attachments?, client_id?}`, `{type:"stop"}`,
 `{type:"edit", seq, text}`, and
 `{type:"confirm_response", id, approved, scope?:"once"|"session"}`.
 The edit `seq` is the stable sequence returned on each message by
@@ -429,8 +437,18 @@ Confirm frames carry the shell `runner` and, only for an eligible in-flight
 `run_shell` call, an `allowlist_pattern`. The server recomputes that pattern
 from its stored command and ignores any client-supplied pattern.
 
+For a receipt, give each submission a unique `client_id` of 1–64 ASCII
+letters, digits, underscores or hyphens. Both servers return
+`{type:"delivery", client_id, state:"sent"|"failed"}` after admission or
+rejection. A later execution error leaves the receipt unchanged. A live
+session remembers the last 32 accepted IDs in memory and acknowledges a
+duplicate without running it again. This does not survive a server restart.
+On reconnect, `hello.last_client_id` identifies the latest accepted submission
+with an ID. `hello.active_command` identifies a running session command such
+as `/compact` that has no saved transcript row.
+
 Server → client: `hello` (incl. `session`, `title`, `event_cursor`), `session_busy`,
-`turn_busy`, `text`, `tool_call`, `tool_result`, `skill`, `compact`,
+`delivery`, `turn_busy`, `text`, `tool_call`, `tool_result`, `skill`, `compact`,
 `stream_retry`, `confirm`, `shell_allowlist`, `cancelled`, `stop_ignored`, `edit_accepted`,
 `edit_rejected`, `final`, `error`, and `turn_end` (see
 `lingchat/server.py:_event_to_msg`). A successful Stop or Edit regeneration ends

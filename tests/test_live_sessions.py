@@ -475,3 +475,133 @@ async def test_reconnect_handoff_delivers_progress_and_approval_exactly_once(
     ]
     channel.detach(old)
     assert channel.viewer is current and channel.ws is current
+
+
+async def test_delivery_is_admission_not_completion_and_survives_reattach(live_app):
+    gate = asyncio.Event()
+    app, new_session, fake, gui = live_app([{"wait": gate, "text": "done"}])
+    sid = new_session()
+    request = {"type": "user", "text": "run once", "client_id": "phone-1"}
+    receipt = {"type": "delivery", "state": "sent", "client_id": "phone-1"}
+    async with app.router.lifespan_context(app):
+        async with Socket(app, sid) as ws:
+            await ws.recv()
+            await ws.send(request)
+            assert await ws.recv() == receipt
+            # Close immediately on Sent, while the fake model is still blocked.
+        runtime = app.state.sessions[sid]
+        assert not runtime_task(runtime, gui).done()
+        async with Socket(app, sid) as ws:
+            hello = await ws.recv()
+            assert hello["running"] and hello["last_client_id"] == "phone-1"
+            assert "phone-1" not in str(hello["history"])
+            assert all(f["type"] != "delivery" for f in hello["replay"])
+            await ws.send(request)
+            assert (await ws.until("delivery"))[-1] == receipt
+            await ws.send({**request, "client_id": "phone-2"})
+            assert (await ws.until("delivery"))[-1] == {
+                "type": "delivery",
+                "state": "failed",
+                "client_id": "phone-2",
+            }
+            assert (await ws.recv())["type"] == "turn_busy"
+            # Validation of an extra upload must not emit turn_end for
+            # the first request while its model is still running.
+            await ws.send({**request, "client_id": "bad-upload", "attachments": 42})
+            assert await ws.recv() == {
+                "type": "delivery",
+                "state": "failed",
+                "client_id": "bad-upload",
+            }
+            assert (await ws.recv())["type"] == "turn_busy"
+            gate.set()
+            await ws.until("turn_end")
+            await wait_until(
+                lambda: (
+                    not runtime_task(runtime, gui) or runtime_task(runtime, gui).done()
+                )
+            )
+            await ws.send(request)
+            assert await ws.recv() == receipt
+            assert (await ws.recv())["type"] == "turn_end"
+        assert len(fake.messages) == 1
+
+
+async def test_rejected_upload_and_transient_command_receipts(live_app):
+    app, new_session, fake, _ = live_app([])
+    sid = new_session()
+    async with app.router.lifespan_context(app):
+        async with Socket(app, sid) as ws:
+            await ws.recv()
+            await ws.send({"type": "user", "client_id": "bad", "attachments": "oops"})
+            assert await ws.recv() == {
+                "type": "delivery",
+                "state": "failed",
+                "client_id": "bad",
+            }
+            assert (await ws.recv())["type"] == "error"
+            assert (await ws.recv())["type"] == "turn_end"
+            await ws.send({"type": "user", "client_id": ["bad"], "text": "ignore"})
+            assert (await ws.recv())["type"] == "error"
+            assert (await ws.recv())["type"] == "turn_end"
+            await ws.send({"type": "user", "client_id": "bad-text", "text": None})
+            assert await ws.recv() == {
+                "type": "delivery",
+                "state": "failed",
+                "client_id": "bad-text",
+            }
+            assert (await ws.recv())["type"] == "error"
+            assert (await ws.recv())["type"] == "turn_end"
+            await ws.send({"type": "user", "client_id": "compact", "text": "/compact"})
+            assert await ws.recv() == {
+                "type": "delivery",
+                "state": "sent",
+                "client_id": "compact",
+            }
+            result = await ws.until("turn_end")
+            assert any(f.get("command") == "/compact" for f in result)
+        async with Socket(app, sid) as ws:
+            hello = await ws.recv()
+            assert hello["last_client_id"] == "compact"
+            assert "active_command" not in hello and "/compact" not in str(
+                hello["history"]
+            )
+        assert not fake.messages
+
+
+async def test_close_immediately_on_compact_receipt_and_reopen_during_work(
+    live_app, monkeypatch
+):
+    app, new_session, _, gui = live_app([])
+    sid = new_session()
+    gate = asyncio.Event()
+    async with app.router.lifespan_context(app):
+        async with Socket(app, sid) as ws:
+            await ws.recv()
+            agent = runtime_agent(app.state.sessions[sid], gui)
+            original = agent.run
+
+            async def paused(incoming):
+                await gate.wait()
+                async for event in original(incoming):
+                    yield event
+
+            monkeypatch.setattr(agent, "run", paused)
+            await ws.send({"type": "user", "text": "/compact", "client_id": "control"})
+            assert await ws.recv() == {
+                "type": "delivery",
+                "client_id": "control",
+                "state": "sent",
+            }
+        async with Socket(app, sid) as ws:
+            hello = await ws.recv()
+            assert hello["running"] and hello["active_command"] == "/compact"
+            assert hello["last_client_id"] == "control"
+            assert "/compact" not in str(hello["history"])
+            gate.set()
+            frames = await ws.until("turn_end")
+            assert any(f.get("command") == "/compact" for f in frames)
+        async with Socket(app, sid) as ws:
+            hello = await ws.recv()
+            assert not hello["running"] and "active_command" not in hello
+            assert "/compact" not in str(hello["history"])

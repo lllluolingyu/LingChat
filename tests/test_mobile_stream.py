@@ -139,7 +139,20 @@ async def test_mobile_stream_lifecycle(
             )
             synced = (await p.receive())["frame"]["history"]
             assert synced["offset"] == 2 and synced["messages"] == []
-            await p.write(id=5, frame={"type": "user", "text": "One more"})
+            await p.write(
+                id=5,
+                frame={
+                    "type": "user",
+                    "text": "One more",
+                    "client_id": "ios-1",
+                    "attachments": files[:1],
+                },
+            )
+            assert (await p.receive())["frame"] == {
+                "type": "delivery",
+                "state": "sent",
+                "client_id": "ios-1",
+            }
             while (await p.receive())["frame"]["type"] != "turn_end":
                 pass
             await p.write(

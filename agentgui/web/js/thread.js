@@ -8,6 +8,7 @@
 // to the same tool resolve the right card; name matching is only a fallback
 // for an id-less message.
 
+import { createDelivery } from "/shared/delivery.js";
 import { createNotes } from "/shared/notes.js";
 import { createStreamView } from "/shared/stream-view.js";
 import { captureView, restoreView } from "/shared/thread-view.js";
@@ -20,6 +21,7 @@ const $ = (id) => document.getElementById(id);
 
 const messagesEl = $("messages");
 const threadEl = $("thread");
+export const delivery = createDelivery(t);
 const jumpBtn = $("jump-bottom");
 
 let streaming = null; // {body, raw, rafId, col, view} for the assistant reply in flight
@@ -265,7 +267,7 @@ function startUserEdit(r, bubble, actions, text, attachments, seq) {
     if (!r.classList.contains("editing")) return;
     const edited = input.value;
     if (shouldSave && !edited.trim() && !attachments.length) return;
-    if (shouldSave && !editHandler(seq, edited)) return;
+    if (shouldSave && !editHandler(seq, edited, r)) return;
     if (shouldSave) {
       // Editing branches the conversation: remove every rendered row after
       // this user message. The server performs the matching durable rewind.
@@ -316,6 +318,7 @@ export function addUserMessage(text, attachments = [], synthetic = false, seq = 
     actions.append(edit, forkButton(seq, text));
     r.appendChild(actions);
   }
+  if (!synthetic) delivery.decorate(r);
   scrollToBottom();
   return r;
 }

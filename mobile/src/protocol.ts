@@ -131,11 +131,15 @@ export type AttachmentInfo = {
   size: number;
   kind: string;
 };
+export type DeliveryState = 'sending' | 'sent' | 'failed' | 'unconfirmed';
+type Delivery = { id: string; state: DeliveryState };
 export type Row = {
   role: 'assistant' | 'user' | 'note';
   text: string;
   seq?: number;
   attachments?: AttachmentInfo[];
+  synthetic?: boolean;
+  delivery?: Delivery;
 };
 // Use stored message sequences. A tool exchange may occupy several invisible rows.
 export function displayRows(messages: Row[]): Row[] {
@@ -147,6 +151,7 @@ export function displayRows(messages: Row[]): Row[] {
       rows.push(row);
     } else if (m.role === 'user') {
       const row: Row = { role: 'user', text: m.text || '' };
+      if (m.synthetic) row.synthetic = true;
       if (m.attachments?.length)
         row.attachments = m.attachments.map(({ name, size, kind }) => ({ name, size, kind }));
       else if (!row.text) row.text = 'Attachment';
@@ -173,6 +178,12 @@ export function runsOnSelection(command: CommandHint): boolean {
   return (
     command.completion === 'submit' ||
     (command.completion == null && command.kind === 'session' && !command.argument_hint)
+  );
+}
+export function isStatusCommand(commands: CommandHint[], text: string) {
+  return (
+    /^\/status(?:@[^\s]+)?(?:\s|$)/i.test(text) &&
+    commands.some((c) => c.name === '/status' && c.kind === 'session')
   );
 }
 export type SessionStatus = {
@@ -210,6 +221,11 @@ export function commandHints(commands: CommandHint[], draft: string): CommandHin
 }
 export type Frame = {
   type: string;
+  client_id?: string;
+  last_client_id?: string;
+  active_command?: string;
+  unconfirmed?: Row;
+  state?: DeliveryState;
   can_fork?: boolean;
   seq?: number;
   attachments?: AttachmentInfo[];
@@ -233,6 +249,7 @@ export type Frame = {
 };
 export type Chat = {
   status?: StatusReply;
+  statusDelivery?: Delivery;
   checkingStatus: boolean;
   rows: Row[];
   partial: string;
@@ -242,6 +259,7 @@ export type Chat = {
 };
 export const empty: Chat = {
   checkingStatus: false,
+  statusDelivery: undefined,
   rows: [],
   partial: '',
   running: false,
@@ -249,8 +267,34 @@ export const empty: Chat = {
   approvals: [],
 };
 function history(f: Frame): Chat {
-  return { ...empty, rows: displayRows(f.history?.messages ?? []), running: !!f.running };
+  const rows = displayRows(f.history?.messages ?? []);
+  if (f.active_command === '/compact') rows.push({ role: 'user', text: '/compact' });
+  const chat = { ...empty, rows, running: !!f.running };
+  if (f.unconfirmed) {
+    if (isStatusCommand(f.commands ?? [], f.unconfirmed.text))
+      chat.statusDelivery = f.unconfirmed.delivery;
+    else rows.push(f.unconfirmed);
+  }
+  return chat;
 }
+
+// Match the exact submission. A late frame, a model error or a Stop must
+// never change a settled receipt or confirm another message.
+function updateDelivery(chat: Chat, f: Frame): Chat {
+  const { client_id, state } = f;
+  if (!client_id || (state !== 'sent' && state !== 'failed' && state !== 'unconfirmed'))
+    return chat;
+  const pending = (d?: Delivery) =>
+    d?.id === client_id && (d.state === 'sending' || d.state === 'unconfirmed');
+  const delivery = { id: client_id, state };
+  if (pending(chat.statusDelivery)) return { ...chat, statusDelivery: delivery };
+  const index = chat.rows.findLastIndex((row) => pending(row.delivery));
+  if (index < 0) return chat;
+  const rows = chat.rows.slice();
+  rows[index] = { ...rows[index], delivery };
+  return { ...chat, rows };
+}
+
 export function reduce(chat: Chat, f: Frame): Chat {
   const append = (role: Row['role'], text: string): Chat => ({
     ...chat,
@@ -268,9 +312,18 @@ export function reduce(chat: Chat, f: Frame): Chat {
       };
     case 'monitor':
       return { ...history(f), running: true };
-    case 'sent':
-      if (f.command === '/status') return { ...chat, running: true, checkingStatus: true };
-      return { ...append('user', f.text!), running: true };
+    case 'sent': {
+      const delivery: Delivery | undefined = f.client_id
+        ? { id: f.client_id, state: 'sending' }
+        : undefined;
+      if (f.command === '/status')
+        return { ...chat, running: true, checkingStatus: true, statusDelivery: delivery };
+      const next = append('user', f.text!);
+      if (delivery) next.rows[next.rows.length - 1].delivery = delivery;
+      return { ...next, statusDelivery: undefined, running: true };
+    }
+    case 'delivery':
+      return updateDelivery(chat, f);
     case 'dismiss_status':
       return { ...chat, status: undefined };
     case 'text':
@@ -331,6 +384,7 @@ export function reduce(chat: Chat, f: Frame): Chat {
     case 'turn_end':
       return {
         ...chat,
+        statusDelivery: undefined,
         running: false,
         checkingStatus: false,
         partial: '',

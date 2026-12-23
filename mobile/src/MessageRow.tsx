@@ -3,6 +3,7 @@ import { Alert, Pressable, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Check, Copy, FileText, GitFork, Image as Picture } from 'lucide-react-native';
 import { color, S } from './ui';
+import { DeliveryLabel } from './DeliveryLabel';
 import { MarkdownReply } from './MarkdownReply';
 import type { Row } from './protocol';
 import { fileLabel } from './attachments';
@@ -107,7 +108,10 @@ export const MessageRow = memo(function MessageRow(props: Props) {
           </Text>
         )}
       </View>
-      {!!row.text && <MessageActions {...props} />}
+      <View style={[S.row, { gap: 16 }]}>
+        {!!row.text && <MessageActions {...props} />}
+        {!row.synthetic && <DeliveryLabel state={row.delivery?.state ?? 'sent'} />}
+      </View>
     </View>
   );
 });

@@ -1,8 +1,9 @@
 node_modules/
 .expo/
 dist/
-ios/
-android/
+# Generated app projects only. Local Expo modules contain native source too.
+/ios/
+/android/
 *.tsbuildinfo
 *.jks
 *.p8

@@ -1,5 +1,6 @@
 import React, { type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, ActivityIndicator } from 'react-native';
+import { Material } from './chrome/Material';
 import Svg, { Path, Circle, G } from 'react-native-svg';
 import { type LucideIcon } from 'lucide-react-native';
 
@@ -37,7 +38,13 @@ export function Hills() {
   return (
     <View
       pointerEvents="none"
-      style={{ position: 'absolute', bottom: 0, right: 0, width: '54%', aspectRatio: 204 / 164 }}
+      style={{
+        position: 'absolute',
+        bottom: 0,
+        right: 0,
+        width: '54%',
+        aspectRatio: 204 / 164,
+      }}
     >
       <Svg width="100%" height="100%" viewBox="0 0 204 164">
         <Circle cx="144" cy="48" r="21" fill="#D98058" />
@@ -108,14 +115,36 @@ export function Button({
       accessibilityRole="button"
       disabled={disabled || busy}
       onPress={onPress}
-      style={({ pressed }) => [
-        S.button,
-        subtle && S.secondary,
-        { opacity: disabled ? 0.45 : pressed ? 0.72 : 1 },
-      ]}
+      style={S.button}
     >
-      {busy ? <ActivityIndicator color={ink} /> : Icon ? <Icon size={19} color={ink} /> : null}
-      <Text style={[S.buttonLabel, { color: ink }]}>{label}</Text>
+      {({ pressed }) => (
+        <>
+          <Material
+            radius={25}
+            tint={subtle ? undefined : color.clay}
+            interactive={!disabled && !busy}
+            solid={{
+              backgroundColor: subtle ? color.tint : color.clay,
+              borderRadius: 15,
+              opacity: disabled ? 0.45 : 1,
+            }}
+          />
+          <View
+            pointerEvents="none"
+            style={[
+              S.row,
+              { justifyContent: 'center', opacity: disabled ? 0.6 : pressed ? 0.72 : 1 },
+            ]}
+          >
+            {busy ? (
+              <ActivityIndicator color={ink} />
+            ) : Icon ? (
+              <Icon size={19} color={ink} />
+            ) : null}
+            <Text style={[S.buttonLabel, { color: ink }]}>{label}</Text>
+          </View>
+        </>
+      )}
     </Pressable>
   );
 }
@@ -123,11 +152,13 @@ export function Action({
   label,
   onPress,
   icon: Icon,
+  plain = false,
   disabled = false,
 }: {
   label: string;
   onPress: () => void;
   icon: LucideIcon;
+  plain?: boolean;
   disabled?: boolean;
 }) {
   return (
@@ -136,9 +167,19 @@ export function Action({
       accessibilityRole="button"
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [S.icon, { opacity: disabled ? 0.4 : pressed ? 0.6 : 1 }]}
+      style={S.icon}
     >
-      <Icon size={22} color={color.clay} />
+      {({ pressed }) => (
+        <>
+          {!plain && <Material radius={22} interactive={!disabled} />}
+          <Icon
+            size={22}
+            color={color.clay}
+            opacity={disabled ? 0.4 : pressed ? 0.6 : 1}
+            pointerEvents="none"
+          />
+        </>
+      )}
     </Pressable>
   );
 }
@@ -157,7 +198,12 @@ export const S = StyleSheet.create({
     alignSelf: 'center',
   },
   row: { flexDirection: 'row', gap: 9, alignItems: 'center' },
-  spread: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  spread: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
   bar: {
     paddingHorizontal: 20,
     minHeight: 62,
@@ -175,7 +221,13 @@ export const S = StyleSheet.create({
     marginTop: 10,
     marginBottom: 14,
   },
-  section: { color: color.ink, fontSize: 17, fontWeight: '600', marginTop: 21, marginBottom: 9 },
+  section: {
+    color: color.ink,
+    fontSize: 17,
+    fontWeight: '600',
+    marginTop: 21,
+    marginBottom: 9,
+  },
   h2: { fontFamily: serif, fontSize: 26, letterSpacing: -0.4, color: color.ink },
   body: { color: color.ink, fontSize: 16, lineHeight: 23 },
   muted: { color: color.muted, fontSize: 14, lineHeight: 21 },
@@ -213,15 +265,9 @@ export const S = StyleSheet.create({
   button: {
     paddingHorizontal: 16,
     paddingVertical: 13,
-    backgroundColor: color.clay,
-    borderRadius: 15,
     minHeight: 49,
-    flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
   },
-  secondary: { backgroundColor: color.tint },
   buttonLabel: { fontSize: 16, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
   input: {
     borderWidth: 1,

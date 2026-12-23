@@ -65,6 +65,8 @@ class ChatConnection:
         self.native_task: asyncio.Task[None] | None = None
         self.native_responding = False
         self.native_waiting = False
+        self.native_ready = asyncio.Event()
+        self.native_ready.set()
 
     def mark_idle(self, _task: object = None) -> None:
         if not self.busy:
@@ -80,6 +82,7 @@ class ChatConnection:
             or self.stopping
             or self.native_responding
             or self.native_waiting
+            or not self.native_ready.is_set()
             or bool(self.native and self.native.busy)
             or bool(self.turn_task and not self.turn_task.done())
         )
@@ -178,6 +181,8 @@ class ChatConnection:
         assert self.native
         try:
             async for outgoing in self.native.events():
+                # An immediate response must follow its accepted user row.
+                await self.native_ready.wait()
                 if outgoing.type == "response_start":
                     self.native_responding = True
                     self.idle.clear()
@@ -369,20 +374,23 @@ class ChatConnection:
         if kind not in {"user", "edit"}:
             await self.send(frame("error", message="unknown client message"))
             return
-        if self.busy:
+        if kind == "user":
+            if not await self.channel.new_input(msg, busy=self.busy):
+                return
+        elif self.busy:
             await self.send(
                 frame("edit_rejected", message="wait for or stop the current turn")
-                if kind == "edit"
-                else frame("turn_busy")
             )
             return
         try:
             text = msg.get("text", "")
             if not isinstance(text, str):
                 raise ValueError("text must be a string")
-            control = not background and getattr(
-                self.backend, "session_command", lambda _: False
-            )(text)
+            control = (
+                None
+                if background
+                else getattr(self.backend, "session_command", lambda _: None)(text)
+            )
             if kind == "edit":
                 if control:
                     raise ValueError("Send session commands as a new message.")
@@ -435,6 +443,18 @@ class ChatConnection:
                         raise ValueError(
                             f"{self.session.backend} does not support {attachment.kind} attachments"
                         )
+                if self.native:
+                    # History is also served over HTTP. Never publish a user
+                    # row while the native process can still reject the write.
+                    self.native_ready.clear()
+                    try:
+                        await self.native.submit(UserTurn(text, attachments))
+                    except (ValueError, TypeError):
+                        raise
+                    except Exception as exc:
+                        raise ValueError("Native backend submission failed") from exc
+                    finally:
+                        self.native_ready.set()
                 seq = self.store.next_seq(self.session.id)
                 self.store.put_turn(
                     self.session.id,
@@ -453,16 +473,12 @@ class ChatConnection:
                     ],
                 )
                 if self.native:
+                    self.native_waiting = True
+                    self.channel.begin(self.history())
                     if self.session.title == "New chat":
                         self.session.title = (text.strip() or "Attachments")[:80]
                         self.store.save(self.session)
-                    self.native_waiting = True
-                    self.channel.begin(self.history())
-                    try:
-                        await self.native.submit(UserTurn(text, attachments))
-                    except BaseException:
-                        self.native_waiting = False
-                        raise
+                    await self.channel.receipt(msg, accepted=True)
                     return
                 # Separate assistant row keeps replay and message sequence semantics clear.
                 self.seq = seq + 1
@@ -472,7 +488,7 @@ class ChatConnection:
                     self.store.save(self.session)
                 stream = self.backend.run_turn(UserTurn(text, attachments, background))
                 history = display_turns(self.store.turns(self.session.id)[:-1])
-            self.channel.begin({"turns": history})
+            self.channel.begin({"turns": history}, command=control)
             self.terminal = False
             self.transient = []
             self.clock = None if control else TurnClock()
@@ -483,7 +499,9 @@ class ChatConnection:
                 )
             )
             self.turn_task.add_done_callback(self.mark_idle)
+            await self.channel.receipt(msg, accepted=True)
         except (ValueError, TypeError) as exc:
+            await self.channel.receipt(msg, accepted=False)
             await self.send(
                 frame("edit_rejected" if kind == "edit" else "error", message=str(exc))
             )

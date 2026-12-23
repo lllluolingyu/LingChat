@@ -345,8 +345,9 @@ class LingCoreBackend(BackendBase):
     def commands_metadata(self) -> list[dict[str, str]]:
         return getattr(self.agent, "commands", CommandCatalog()).metadata()
 
-    def session_command(self, text: str) -> bool:
-        return bool(getattr(self.agent, "session_command", lambda _: None)(text))
+    def session_command(self, text: str) -> str | None:
+        command = getattr(self.agent, "session_command", lambda _: None)(text)
+        return command if isinstance(command, str) else None
 
     async def run_turn(self, inp: UserTurn) -> AsyncIterator[Frame]:
         assert self.agent

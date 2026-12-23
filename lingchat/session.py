@@ -241,9 +241,10 @@ class WebSession:
         if self._closed or (self._turn_task is not None and not self._turn_task.done()):
             return False
         history = self.history()
-        if not getattr(self.agent, "session_command", lambda _: None)(incoming):
+        command = getattr(self.agent, "session_command", lambda _: None)(incoming)
+        if not command:
             self._stage_user(history, incoming)
-        self.channel.begin(history)
+        self.channel.begin(history, command=command)
         self._idle.clear()
         task = asyncio.create_task(self._run_turn(self._resolve_input(incoming)))
         self._turn_task = task
@@ -472,9 +473,10 @@ class WebSession:
         close = getattr(previous, "aclose", None)
         if close is not None:
             await close()
-        await self._safe_send({"type": "edit_accepted", "seq": seq, "text": text})
         incoming = UserInput(text=text, attachments=original.attachments)
-        if not self.spawn_turn(incoming):  # defensive; reader is serialized
+        if self.spawn_turn(incoming):
+            await self._safe_send({"type": "edit_accepted", "seq": seq, "text": text})
+        else:  # defensive; reader is serialized
             await self._safe_send(
                 {"type": "edit_rejected", "message": "another turn started first"}
             )
@@ -600,7 +602,9 @@ class WebSession:
                 )
                 continue
             if kind == "user":
-                text = str(msg.get("text", ""))
+                if not await self.channel.new_input(msg, busy=self.busy):
+                    continue
+                text = msg.get("text", "")
                 try:
                     attachments = _validate_attachments(msg.get("attachments"))
                     # UserInput re-validates the *aggregate* (count + total
@@ -613,17 +617,28 @@ class WebSession:
                         else None
                     )
                 except ValueError as e:
+                    await self.channel.receipt(msg, accepted=False)
                     await self._safe_send(
                         {"type": "error", "message": f"attachment error: {e}"}
                     )
                     await self._safe_send({"type": "turn_end"})
                     continue
-                if incoming is not None:
+                if incoming is None:
+                    if "client_id" in msg:
+                        await self.channel.receipt(msg, accepted=False)
+                        await self._safe_send({"type": "turn_end"})
+                else:
                     # Launch as a tracked task so confirm replies can still be
                     # read concurrently while the server owns the running work.
-                    if not self.spawn_turn(incoming):
+                    accepted = self.spawn_turn(incoming)
+                    await self.channel.receipt(msg, accepted=accepted)
+                    if not accepted:
                         await self._safe_send({"type": "turn_busy"})
-                    elif attachments and getattr(ws.state, "mobile", False):
+                    elif (
+                        "client_id" not in msg
+                        and attachments
+                        and getattr(ws.state, "mobile", False)
+                    ):
                         await self._safe_send({"type": "upload_accepted"})
             elif kind == "stop":
                 await self.stop_turn()

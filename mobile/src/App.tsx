@@ -1,61 +1,28 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  AppState,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-  RefreshControl,
-} from 'react-native';
+import React, { useCallback, useEffect, useReducer, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, Text, View, RefreshControl } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import * as SecureStore from 'expo-secure-store';
 import {
   ArrowUpRight,
   Bell,
   CalendarDays,
-  ChevronRight,
-  ChevronDown,
   Circle,
-  Inbox as InboxIcon,
   MessageCircle,
   Plus,
-  Sun,
   Unplug,
 } from 'lucide-react-native';
-import { ApiError, clearLink, loadLink, request } from './api';
-import {
-  type Agenda,
-  type Inbox,
-  type Me,
-  type Link,
-  type Session,
-  timeline,
-  serverLabel,
-  sessionKey,
-  eventReminder,
-} from './protocol';
-import { Brand, Button, S, Section, color } from './ui';
+import { clearLink, loadLink } from './api';
+import { type Agenda, type Link, timeline, serverLabel, eventReminder } from './protocol';
+import { Button, S, Section, color } from './ui';
 import Pair from './Pair';
 import { Chat } from './Chat';
-import { useAttachments } from './useAttachments';
-import type { DraftFile } from './attachments';
-import { disconnect as closeTransport } from './connection';
-import { ChatCache } from './chat-cache';
-import { Timings } from './timings';
 import { Connecting, Diagnostics } from './Diagnostics';
 import { updatePreview } from './preview';
+import { useRemote, type RemoteOptions } from './useRemote';
+import { MaterialProvider, Material } from './chrome/Material';
+import { navigateChat } from './chrome/scenes';
+import { Navigation, PageHeader } from './chrome/Navigation';
 
-type Bootstrap = {
-  me: Me;
-  today?: Agenda;
-  inbox?: Inbox;
-  unavailable: string[];
-};
-
-type Page = 'today' | 'chat' | 'inbox' | 'history' | 'device';
 export default function App() {
   const [link, setLink] = useState<Link | null>();
   const [profileVisit, setProfileVisit] = useState(0);
@@ -81,213 +48,67 @@ export default function App() {
   }, []);
   return (
     <SafeAreaProvider>
-      <SafeAreaView style={S.bg}>
-        <StatusBar style="dark" />
-        {link === undefined ? (
-          <View style={[S.content, { justifyContent: 'center', gap: 14 }]}>
-            {problem ? (
-              <>
-                <Text style={S.body}>Cannot read this phone’s saved connection.</Text>
-                <Button label="Retry" onPress={read} />
-                <Button subtle label="Forget connection" onPress={forget} />
-              </>
-            ) : (
-              <ActivityIndicator color={color.clay} />
-            )}
-          </View>
-        ) : link ? (
-          <Remote
-            key={profileVisit}
-            preview={profileVisit === 0}
-            link={link}
-            forget={forget}
-            profileChanged={profileChanged}
-          />
-        ) : (
-          <Pair paired={setLink} />
-        )}
-      </SafeAreaView>
+      <MaterialProvider>
+        <SafeAreaView style={S.bg}>
+          <StatusBar style="dark" />
+          {link === undefined ? (
+            <View style={[S.content, { justifyContent: 'center', gap: 14 }]}>
+              {problem ? (
+                <>
+                  <Text style={S.body}>Cannot read this phone’s saved connection.</Text>
+                  <Button label="Retry" onPress={read} />
+                  <Button subtle label="Forget connection" onPress={forget} />
+                </>
+              ) : (
+                <ActivityIndicator color={color.clay} />
+              )}
+            </View>
+          ) : link ? (
+            <Remote
+              key={profileVisit}
+              preview={profileVisit === 0}
+              link={link}
+              forget={forget}
+              profileChanged={profileChanged}
+            />
+          ) : (
+            <Pair paired={setLink} />
+          )}
+        </SafeAreaView>
+      </MaterialProvider>
     </SafeAreaProvider>
   );
 }
 
-function Remote({
-  preview,
-  link,
-  forget,
-  profileChanged,
-}: {
-  preview: boolean;
-  link: Link;
-  forget: () => Promise<void>;
-  profileChanged: () => void;
-}) {
-  const [me, setMe] = useState<Me>();
-  const [cache] = useState(() => new ChatCache());
-  const [timings] = useState(() => new Timings());
-  const identity = useRef<Me | undefined>(undefined);
-  const [active, setActive] = useState(AppState.currentState !== 'background');
-  const [page, setPage] = useState<Page>('today');
-  const [data, setData] = useState<Agenda>();
-  const [inbox, setInbox] = useState<Inbox>();
-  const [sessions, setSessions] = useState<{
-    enabled: boolean;
-    sessions: Session[];
-  }>();
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState<'auto' | 'pull'>();
-  const [draft, edit] = useState('');
-  const [visit, setVisit] = useState(0);
-  const current = useRef<string | null>(null);
-  const attachments = useAttachments();
-  const drafts = useRef(new Map<string, { text: string; files: DraftFile[] }>());
-  const generation = useRef(0);
-  const lastInbox = useRef(0);
-  const expiredOnce = useRef(false);
-  const expired = useCallback(() => {
-    if (expiredOnce.current) return;
-    expiredOnce.current = true;
-    void forget();
-    Alert.alert(
-      'Pair again',
-      'The server no longer recognizes this phone. Open Devices on your computer.',
-    );
-  }, [forget]);
-  const remember = useCallback(
-    (id: string) => {
-      if (!me) return;
-      current.current = id;
-      void SecureStore.setItemAsync(sessionKey(me), id).catch(() => {});
-    },
-    [me],
-  );
-  const switchChat = (id: string | null) => {
-    if (current.current) {
-      if (draft || attachments.files.length)
-        drafts.current.set(current.current, { text: draft, files: attachments.files });
-      else drafts.current.delete(current.current);
-    }
-    current.current = id;
-    const saved = id ? drafts.current.get(id) : undefined;
-    edit(saved?.text ?? '');
-    attachments.replace(saved?.files ?? []);
-    setVisit((v) => v + 1);
-    setPage('chat');
-  };
-  const syncInbox = useCallback(async () => {
-    if (!me?.inbox) return;
-    const n = ++lastInbox.current;
-    try {
-      const result = await request<Inbox & { profile_id?: string }>(link, '/inbox');
-      if (result.profile_id !== me.profile_id) return profileChanged();
-      if (n === lastInbox.current) setInbox(result);
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) expired();
-    }
-  }, [link, me, expired, profileChanged]);
+function Remote({ preview, ...options }: RemoteOptions & { preview: boolean }) {
+  const { link, profileChanged } = options;
+  const {
+    me,
+    active,
+    cache,
+    timings,
+    page,
+    data,
+    inbox,
+    error,
+    loading,
+    draft,
+    edit,
+    session,
+    attachments,
+    expired,
+    remember,
+    switchChat,
+    syncInbox,
+    refresh,
+    mark,
+    disconnect,
+    ask,
+    select,
+  } = useRemote(options, Alert.alert);
+  const [chat, navigate] = useReducer(navigateChat, { visit: 0, page: 0 });
 
-  const refresh = useCallback(
-    async (pulled = false) => {
-      if (page === 'chat') {
-        setLoading(undefined);
-        return;
-      }
-      const n = ++generation.current;
-      const known = identity.current;
-      const started = performance.now();
-      setLoading(pulled ? 'pull' : 'auto');
-      setError('');
-      try {
-        if (!known || page === 'today') {
-          const num = ++lastInbox.current;
-          const initial = await request<Bootstrap>(link, '/bootstrap');
-          if (n !== generation.current) return;
-          const info = initial.me;
-          if (known && sessionKey(info) !== sessionKey(known)) return profileChanged();
-          if (!known) {
-            const last = await SecureStore.getItemAsync(sessionKey(info)).catch(() => null);
-            if (n !== generation.current) return;
-            current.current = last && /^[a-f0-9]{32}$/.test(last) ? last : null;
-            identity.current = info;
-            setMe(info);
-            if (!info.today) setPage('chat');
-          }
-          void updatePreview(link, info, initial.today);
-          if (initial.today) setData(initial.today);
-          if (!info.today || initial.today)
-            timings.record(known ? 'Today' : 'Startup', started);
-          if (initial.inbox && num === lastInbox.current) setInbox(initial.inbox);
-          if (initial.unavailable.length)
-            setError('Could not refresh ' + initial.unavailable.join(', ') + '.');
-        } else if (page === 'inbox') {
-          const num = ++lastInbox.current;
-          const list = await request<Inbox & { profile_id?: string }>(link, '/inbox');
-          if (n !== generation.current) return;
-          if (list.profile_id !== known.profile_id) return profileChanged();
-          if (num === lastInbox.current) {
-            setInbox(list);
-            timings.record('Inbox', started);
-          }
-        } else if (page === 'history') {
-          const list = await request<{
-            enabled: boolean;
-            sessions: Session[];
-            profile_id?: string;
-          }>(link, '/sessions');
-          if (n !== generation.current) return;
-          if (list.profile_id !== known.profile_id) return profileChanged();
-          setSessions(list);
-        } else {
-          const info = await request<Me>(link, '/me');
-          if (n === generation.current && sessionKey(info) !== sessionKey(known))
-            return profileChanged();
-        }
-      } catch (e) {
-        if (n !== generation.current) return;
-        if (e instanceof ApiError && e.status === 401) expired();
-        else setError((e as Error).message);
-      } finally {
-        if (n === generation.current) setLoading(undefined);
-      }
-    },
-    [link, page, expired, profileChanged, timings],
-  );
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state !== 'inactive') setActive(state === 'active');
-    });
-    return () => sub.remove();
-  }, []);
-  useEffect(() => {
-    // Do not keep the radio awake or retain a chat lease in the background.
-    return () => closeTransport(link);
-  }, [link, active]);
-  useEffect(() => {
-    if (active) void refresh();
-    return () => {
-      generation.current++;
-    };
-  }, [refresh, active]);
-  useEffect(() => {
-    if (!active || !me?.inbox || page === 'chat') return;
-    const timer = setInterval(syncInbox, 30000);
-    return () => clearInterval(timer);
-  }, [syncInbox, me, active, page]);
-
-  async function mark(id: string) {
-    const n = ++lastInbox.current;
-    try {
-      const next = await request<Inbox>(link, '/inbox', 'POST', {
-        action: 'read',
-        id,
-      });
-      if (n === lastInbox.current) setInbox(next);
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) expired();
-      else Alert.alert('Could not mark as read', (e as Error).message);
-    }
-  }
-  function disconnect() {
+  function confirmUnpair() {
     Alert.alert(
       'Unpair this phone?',
       'Revoke this device on the server and remove its saved access.',
@@ -297,81 +118,75 @@ function Remote({
           text: 'Unpair',
           style: 'destructive',
           onPress: async () => {
-            try {
-              await request(link, '/me', 'DELETE');
-              await forget();
-            } catch (e) {
-              if (e instanceof ApiError && e.status === 401) {
-                await forget();
-                return;
-              }
-              Alert.alert(
-                'Cannot reach the server',
-                'If you forget this connection locally, revoke the phone in Devices on your computer.',
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  {
-                    text: 'Forget locally',
-                    style: 'destructive',
-                    onPress: forget,
-                  },
-                ],
-              );
-            }
+            if (await disconnect()) return;
+            Alert.alert(
+              'Cannot reach the server',
+              'If you forget this connection locally, revoke the phone in Devices on your computer.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Forget locally', style: 'destructive', onPress: options.forget },
+              ],
+            );
           },
         },
       ],
     );
   }
-  function ask(text: string) {
-    edit((prev) => (prev.trim() ? prev + '\n\n' + text : text));
-    setPage('chat');
-  }
-  const nav = [
-    ...(me?.today ? [{ id: 'today', label: 'Today', icon: Sun } as const] : []),
-    { id: 'chat', label: 'Chat', icon: MessageCircle } as const,
-    ...(me?.inbox ? [{ id: 'inbox', label: 'Inbox', icon: InboxIcon } as const] : []),
-  ];
-  const unread = inbox?.unread ?? 0;
+
   return (
-    <>
-      {page !== 'chat' && (
-        <View style={S.bar}>
-          <Brand />
-          <Pressable
-            style={[S.row, { flexShrink: 1, minHeight: 44 }]}
-            accessibilityRole="button"
-            accessibilityLabel="Device settings"
+    <Navigation
+      chatPage={chat.page}
+      header={
+        page !== 'chat' && (
+          <PageHeader
+            profile={me?.profile ?? 'Device'}
+            loading={!!me && loading === 'auto'}
             onPress={() =>
-              setPage(page === 'device' ? (me?.today ? 'today' : 'chat') : 'device')
+              select(page === 'device' ? (!me || me.today ? 'today' : 'chat') : 'device')
             }
-          >
-            {me && loading === 'auto' && <ActivityIndicator color={color.clay} />}
-            <Text numberOfLines={1} style={[S.muted, { flexShrink: 1 }]}>
-              {me?.profile ?? 'Device'}
-            </Text>
-            <ChevronDown color={color.muted} size={16} />
-          </Pressable>
-        </View>
-      )}
+          />
+        )
+      }
+      current={page}
+      showTabs={!!me}
+      today={!!me?.today}
+      inbox={!!me?.inbox}
+      unread={inbox?.unread ?? 0}
+      onSelect={select}
+      refreshControl={
+        <RefreshControl
+          refreshing={loading === 'pull'}
+          onRefresh={() => {
+            if (!loading) void refresh(true);
+          }}
+          tintColor={color.clay}
+        />
+      }
+    >
       {page === 'chat' && me ? (
         active ? (
           <Chat
-            key={visit}
+            visit={chat.visit}
             cache={cache}
             timings={timings}
             link={link}
-            session={current.current}
+            session={session}
             remember={remember}
-            change={switchChat}
+            change={(id) => {
+              navigate('push');
+              switchChat(id);
+            }}
+            selectFromHistory={(id) => {
+              navigate('drawer');
+              switchChat(id);
+            }}
             draft={draft}
             attachments={attachments}
             edit={edit}
-            showHistory={() => setPage('history')}
             profile={me.profile}
             profileId={me.profile_id}
             profileChanged={profileChanged}
-            showDevice={() => setPage('device')}
+            showDevice={() => select('device')}
             expired={expired}
             syncInbox={syncInbox}
           />
@@ -379,18 +194,7 @@ function Remote({
           <View style={S.flex} />
         )
       ) : (
-        <ScrollView
-          contentContainerStyle={S.content}
-          refreshControl={
-            <RefreshControl
-              refreshing={loading === 'pull'}
-              onRefresh={() => {
-                if (!loading) void refresh(true);
-              }}
-              tintColor={color.clay}
-            />
-          }
-        >
+        <>
           {error ? (
             <View style={S.panel}>
               <Text style={S.alert}>{error}</Text>
@@ -420,7 +224,7 @@ function Remote({
               </View>
               <Diagnostics timings={timings} />
               <View style={S.spacer} />
-              <Button icon={Unplug} label="Unpair this phone" onPress={disconnect} subtle />
+              <Button icon={Unplug} label="Unpair this phone" onPress={confirmUnpair} subtle />
             </>
           ) : !me ? (
             !error &&
@@ -431,32 +235,6 @@ function Remote({
             ))
           ) : page === 'today' ? (
             <Today data={data} ask={ask} />
-          ) : page === 'history' ? (
-            <>
-              <Text style={S.title}>Chats</Text>
-              <Button icon={Plus} label="New chat" onPress={() => switchChat(null)} />
-              {sessions && !sessions.sessions.length && (
-                <Text style={[S.muted, { marginTop: 18 }]}>
-                  {sessions.enabled
-                    ? 'No saved chats yet.'
-                    : 'History is disabled for this profile.'}
-                </Text>
-              )}
-              {sessions?.sessions.map((item) => (
-                <Pressable
-                  key={item.id}
-                  accessibilityRole="button"
-                  onPress={() => switchChat(item.id)}
-                  style={S.line}
-                >
-                  <MessageCircle color={color.clay} size={18} />
-                  <Text numberOfLines={2} style={[S.body, S.flex]}>
-                    {item.title || 'Untitled chat'}
-                  </Text>
-                  <ChevronRight size={16} color={color.muted} />
-                </Pressable>
-              ))}
-            </>
           ) : (
             <>
               <Text style={S.title}>Inbox</Text>
@@ -503,45 +281,9 @@ function Remote({
               ))}
             </>
           )}
-        </ScrollView>
+        </>
       )}
-      {me && (
-        <View
-          style={[S.row, { borderTopWidth: 1, borderColor: color.line, paddingVertical: 6 }]}
-        >
-          {nav.map(({ id, label, icon: Icon }) => {
-            const selected = page === id || (id === 'chat' && page === 'history');
-            const ink = selected ? color.clay : color.muted;
-            return (
-              <Pressable
-                key={id}
-                accessibilityRole="tab"
-                accessibilityState={{ selected }}
-                onPress={() => {
-                  if (page !== id) setPage(id);
-                  else if (id !== 'chat' && !loading) void refresh(true);
-                }}
-                style={[S.flex, { alignItems: 'center', gap: 4, paddingVertical: 6 }]}
-              >
-                <View style={S.row}>
-                  <Icon size={22} strokeWidth={selected ? 2.3 : 1.7} color={ink} />
-                  {id === 'inbox' && unread > 0 && <Text style={S.link}>{unread}</Text>}
-                </View>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: selected ? '700' : '500',
-                    color: ink,
-                  }}
-                >
-                  {label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
-    </>
+    </Navigation>
   );
 }
 function Today({ data, ask }: { data?: Agenda; ask: (text: string) => void }) {
@@ -560,11 +302,11 @@ function Today({ data, ask }: { data?: Agenda; ask: (text: string) => void }) {
               paddingHorizontal: 15,
               minHeight: 44,
               borderRadius: 22,
-              backgroundColor: color.tint,
-              opacity: pressed ? 0.65 : 1,
+              transform: [{ scale: pressed ? 0.97 : 1 }],
             },
           ]}
         >
+          <Material radius={22} solid={{ backgroundColor: color.tint }} interactive />
           <MessageCircle size={17} color={color.clay} />
           <Text style={S.link}>Ask Daily</Text>
         </Pressable>
@@ -622,12 +364,13 @@ function Today({ data, ask }: { data?: Agenda; ask: (text: string) => void }) {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={'Remind me about ' + e.title}
-                  style={[S.icon, { backgroundColor: color.tint, borderRadius: 22 }]}
+                  style={S.icon}
                   onPress={() => {
                     const now = Math.max(Date.now(), Date.parse(data.as_of));
                     ask(e.startsAt > now ? eventReminder(e, now) : '/today');
                   }}
                 >
+                  <Material radius={22} solid={{ backgroundColor: color.tint }} interactive />
                   <Bell size={19} color={color.clay} />
                 </Pressable>
               )}

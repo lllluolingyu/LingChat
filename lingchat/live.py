@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import re
+from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -38,10 +40,55 @@ class LiveChannel:
         self.viewer: WebSocket | None = ws
         self.lock = asyncio.Lock()
         self.history: dict[str, Any] | None = None
+        self.command: str | None = None
         self.frames: list[dict[str, Any]] = []
+        # Session-local and independent of the transcript. Commands such as
+        # /compact have no stored user message. Never retain the request body.
+        self._accepted: deque[str] = deque(maxlen=32)
 
-    def begin(self, history: dict[str, Any]) -> None:
+    async def new_input(self, msg: dict[str, Any], *, busy: bool) -> bool:
+        """A duplicate is already accepted. Reject other inputs before parsing
+        uploads so a bad second message cannot end the active turn.
+        """
+        ident = msg.get("client_id")
+        if "client_id" in msg and (
+            not isinstance(ident, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", ident)
+        ):
+            await self.send({"type": "error", "message": "Invalid client_id"})
+        elif ident in self._accepted:
+            await self.receipt(msg, accepted=True)
+        elif busy:
+            await self.receipt(msg, accepted=False)
+            await self.send({"type": "turn_busy"})
+            return False
+        elif not isinstance(msg.get("text", ""), str):
+            await self.receipt(msg, accepted=False)
+            await self.send({"type": "error", "message": "text must be a string"})
+        else:
+            return True
+        if not busy:
+            await self.send({"type": "turn_end"})
+        return False
+
+    async def receipt(self, msg: dict[str, Any], *, accepted: bool) -> None:
+        """Acknowledge admission before the first stream frame, never completion."""
+        ident = msg.get("client_id")
+        if msg.get("type") != "user" or ident is None:
+            return
+        if accepted and ident not in self._accepted:
+            self._accepted.append(ident)
+        await self.send(
+            {
+                "type": "delivery",
+                "client_id": ident,
+                "state": "sent" if accepted else "failed",
+            }
+        )
+
+    def begin(self, history: dict[str, Any], *, command: str | None = None) -> None:
         self.history = history
+        self.command = command
         self.frames = []
 
     def detach(self, ws: WebSocket) -> None:
@@ -83,6 +130,10 @@ class LiveChannel:
             await self._send(
                 {
                     **hello(),
+                    **({"active_command": self.command} if self.command else {}),
+                    **(
+                        {"last_client_id": self._accepted[-1]} if self._accepted else {}
+                    ),
                     "history": self.history if self.history is not None else history(),
                     "replay": list(self.frames),
                     "running": self.history is not None,
@@ -116,5 +167,6 @@ class LiveChannel:
                     self.frames.append(dict(wire))
             if end_turn:
                 self.history = None
+                self.command = None
                 self.frames = []
             await self._send(wire)

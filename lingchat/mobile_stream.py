@@ -29,6 +29,8 @@ def mobile_hello(
         if role != "user" and not (role == "assistant" and row.get("text")):
             continue
         item = {"role": role, "text": row.get("text") or ""}
+        if role == "user" and row.get("name"):
+            item["synthetic"] = True
         # In-memory history uses display indexes, which can't anchor a fork.
         if (
             persistent

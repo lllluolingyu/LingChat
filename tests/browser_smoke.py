@@ -95,6 +95,7 @@ async def wait(page, expression):
 async def check(browser, gui):
     sys.path.insert(0, str(ROOT))
     from lingchat._web import CONTENT_SECURITY_POLICY
+    from tests.browser_delivery import check_delivery
 
     web = ROOT / ("agentgui/web" if gui else "web")
     context = await browser.new_context(viewport={"width": 1280, "height": 900})
@@ -253,6 +254,7 @@ async def check(browser, gui):
     await page.route("http://lingchat.test/**", serve)
     await page.goto("http://lingchat.test/#session-a")
     await wait(page, "document.querySelectorAll('.tool-card').length === 20")
+    await check_delivery(page, hello, gui, wait)
     await page.locator("#home-inbox summary").click()
     await wait(
         page,
@@ -387,6 +389,13 @@ async def check(browser, gui):
     assert await page.evaluate("__reads.length") == 0
     await page.locator("#input").press("Enter")
     assert await page.evaluate("__sent.at(-1).attachments[0].media_type") == "image/png"
+    await page.evaluate(
+        "__emit({type:'delivery', state:'sent', client_id:__sent.at(-1).client_id})"
+    )
+    assert (
+        await page.locator(".row.user .delivery").last.get_attribute("data-state")
+        == "sent"
+    )
     await page.evaluate("__emit({type:'turn_end'})")
     await wait(page, "!document.querySelector('#attach').disabled")
 
@@ -438,7 +447,7 @@ async def check(browser, gui):
     await select.press("Space")
     await wait(
         page,
-        "location.hash === '#session-b' && __sockets.length === 2 && !document.querySelector('#attach').disabled",
+        "location.hash === '#session-b' && __sockets.length === 3 && !document.querySelector('#attach').disabled",
     )
     await page.evaluate("__reads.shift()()")
     await page.wait_for_timeout(50)

@@ -30,8 +30,44 @@ Tap **Fork** below a completed assistant reply to open a separate chat with
 the conversation through that reply. The original chat stays in History.
 Forking waits for the current turn to finish and shares the same workspace.
 
+Tap **Chat history** in the upper left to open a drawer over the conversation.
+The highlighted row is the current chat. Tap that row, the close button or
+the dimmed area to return, or swipe the drawer left. The chat stays connected
+and replies can finish while you browse. Pull down to refresh the list.
+Selecting another conversation or **New chat** in the drawer switches the
+chat underneath it as it closes. Any cached messages appear immediately
+while the phone syncs with Home.
+
 This first version targets the `lingchat` server. AgentGUI, background push
 notifications, app signing and store distribution are outside this build.
+
+## iOS appearance
+
+On supported iOS 26 and later builds, the tab bar, conversation toolbar,
+composer and action buttons use native Liquid Glass. Messages and agenda
+items keep a solid background. Turn on **Settings → Accessibility → Display
+& Text Size → Reduce Transparency** for opaque controls. The change applies
+while the app is open. Android, older iOS versions and clients without
+the native module use the opaque controls automatically.
+
+On iOS the tab highlight slides between destinations as the pages crossfade.
+History slides in from the left. Device opens vertically.
+**Reduce Motion** replaces slides with a short fade and stops the highlight
+spring. A red dot at the top right of the Inbox icon indicates unread items.
+VoiceOver announces the exact count.
+
+The iOS implementation lives in `src/chrome/Material.ios.tsx`. Metro selects
+`Material.tsx` on other platforms. Keep platform styling in `src/chrome/`
+and shared session, transport and draft behavior in `useRemote.ts` and
+`useChatSession.ts`. After installing dependencies with `npm ci`, rebuild
+the native iOS app with Xcode 26 or later (for example, `npx expo run:ios`).
+A JavaScript reload alone cannot add the native glass module.
+
+The local Apple module in `modules/lingchat-motion/` animates page changes
+using Core Animation. It receives only a screen name, a local visit number
+and the transition type. When updating an existing native project, run
+`pod install` in `ios/` before rebuilding. Expo Go uses a simpler animated
+entrance. Neither implementation keeps a second chat connection open.
 
 ## Refresh and connection timing
 
@@ -190,6 +226,12 @@ when you generate another. The matching number alone cannot authorize access.
 The phone must redeem a separate one-time secret after local approval.
 
 ## Check or shorten a conversation
+
+Wait for **✓ Sent** below your message before leaving the app. Your computer
+has accepted the request and can keep working while the app is closed.
+This also applies to `/compact`. **Sending** means the phone is waiting for
+confirmation. If you see **Unconfirmed**, reconnect and check the conversation
+before resending. **Failed** means the server rejected the message.
 
 In Chat, type `/` to see commands available on your computer. Tap a suggestion
 marked **Run ↵** to run it immediately. Return runs the first suggestion when

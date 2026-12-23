@@ -21,6 +21,14 @@ export const LANG_NAMES = { zh: "中文", en: "English" };
 
 // key: { en, zh }. Interpolation is `{name}`; see t().
 const STRINGS = {
+  "delivery.sending": { en: "Sending", zh: "发送中" },
+  "delivery.sent": { en: "Sent", zh: "已发送" },
+  "delivery.unconfirmed": { en: "Unconfirmed", zh: "送达未确认" },
+  "delivery.failed": { en: "Failed", zh: "发送失败" },
+  "delivery.sending_hint": { en: "Waiting for the server to confirm receipt.", zh: "正在等待服务器确认接收。" },
+  "delivery.sent_hint": { en: "The server accepted this message. You can close this tab.", zh: "服务器已接收消息，可以关闭此标签页。" },
+  "delivery.unconfirmed_hint": { en: "Check the conversation after reconnecting before sending again.", zh: "请在重新连接后先检查会话，避免重复发送。" },
+  "delivery.failed_hint": { en: "The server rejected this message.", zh: "服务器拒绝了这条消息。" },
   "newchat.home_history": { en: "Start from", zh: "会话来源" },
   "newchat.fresh_history": { en: "New conversation", zh: "新会话" },
   "newchat.copy_history": { en: "Copy of {title}", zh: "创建「{title}」的副本" },

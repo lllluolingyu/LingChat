@@ -1,0 +1,188 @@
+import React, { useState, type ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ScrollViewProps,
+} from 'react-native';
+import { ChevronDown, Inbox, MessageCircle, Sun } from 'lucide-react-native';
+import { Brand, S, color } from '../ui';
+import { PageFrame, Selection } from './Motion';
+import { sceneId, type Destination } from './scenes';
+import { Material, useGlass } from './Material';
+
+const tabs = [
+  { id: 'today', label: 'Today', icon: Sun },
+  { id: 'chat', label: 'Chat', icon: MessageCircle },
+  { id: 'inbox', label: 'Inbox', icon: Inbox },
+] as const;
+type Tab = (typeof tabs)[number]['id'];
+type Props = {
+  children: ReactNode;
+  showTabs: boolean;
+  current: Destination;
+  header?: ReactNode;
+  chatPage: number;
+  today: boolean;
+  inbox: boolean;
+  unread: number;
+  onSelect: (tab: Tab) => void;
+  refreshControl?: ScrollViewProps['refreshControl'];
+};
+
+export function PageHeader({
+  profile,
+  loading,
+  onPress,
+}: {
+  profile: string;
+  loading: boolean;
+  onPress: () => void;
+}) {
+  const glass = useGlass();
+  return (
+    <View style={S.bar}>
+      <Brand />
+      <Pressable
+        style={[S.row, styles.profile, glass && { paddingHorizontal: 15 }]}
+        accessibilityRole="button"
+        accessibilityLabel="Device settings"
+        onPress={onPress}
+      >
+        <Material radius={22} interactive />
+        {loading && <ActivityIndicator color={color.clay} />}
+        <Text numberOfLines={1} style={[S.muted, { flexShrink: 1 }]}>
+          {profile}
+        </Text>
+        <ChevronDown color={color.muted} size={16} />
+      </Pressable>
+    </View>
+  );
+}
+
+// Only scrollable pages extend under the dock. In Chat the dock has a
+// layout slot of its own so it can never cover the composer or keyboard.
+export function Navigation({
+  children,
+  chatPage,
+  header,
+  showTabs,
+  current,
+  today,
+  inbox,
+  unread,
+  onSelect,
+  refreshControl,
+}: Props) {
+  const glass = useGlass();
+  const [height, setHeight] = useState(0);
+  const [width, setWidth] = useState(0);
+  const floating = showTabs && glass;
+  const items = tabs.filter(({ id }) =>
+    id === 'today' ? today : id === 'inbox' ? inbox : true,
+  );
+  const index = items.findIndex(({ id }) => id === current);
+  return (
+    <View style={S.flex}>
+      <PageFrame id={sceneId(current, chatPage, showTabs)}>
+        {header}
+        {current === 'chat' ? (
+          <View style={[S.flex, floating && { paddingBottom: height + 4 }]}>{children}</View>
+        ) : (
+          <ScrollView
+            contentContainerStyle={[S.content, floating && { paddingBottom: height + 24 }]}
+            scrollIndicatorInsets={floating ? { bottom: height + 8 } : undefined}
+            refreshControl={refreshControl}
+          >
+            {children}
+          </ScrollView>
+        )}
+      </PageFrame>
+      {showTabs && (
+        <View
+          style={[
+            S.row,
+            glass ? styles.dock : styles.flat,
+            floating && styles.floating,
+            glass && { maxWidth: items.length * 120 },
+          ]}
+          onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
+          accessibilityRole="tablist"
+        >
+          {glass && <Material radius={36} />}
+          <View
+            style={[S.row, S.flex, styles.track]}
+            onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+          >
+            {index >= 0 && width > 0 && (
+              <Selection width={width / items.length} index={index} />
+            )}
+            {items.map(({ id, label, icon: Icon }, i) => {
+              const selected = i === index;
+              const ink = selected ? color.clay : color.muted;
+              const count = id === 'inbox' ? unread : 0;
+              return (
+                <Pressable
+                  key={id}
+                  accessibilityRole="tab"
+                  accessibilityLabel={count > 0 ? label + ', ' + count + ' unread' : label}
+                  accessibilityState={{ selected }}
+                  onPress={() => onSelect(id)}
+                  style={({ pressed }) => [
+                    S.flex,
+                    styles.item,
+                    glass && !selected && pressed && styles.highlight,
+                  ]}
+                >
+                  <View>
+                    <Icon size={22} strokeWidth={selected ? 2.3 : 1.7} color={ink} />
+                    {count > 0 && (
+                      <View pointerEvents="none" accessible={false} style={styles.unreadDot} />
+                    )}
+                  </View>
+                  <Text
+                    numberOfLines={1}
+                    style={{ fontSize: 12, fontWeight: selected ? '700' : '500', color: ink }}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  profile: { flexShrink: 1, minHeight: 44 },
+  flat: { borderTopWidth: 1, borderColor: color.line, paddingVertical: 6 },
+  track: { gap: 0 },
+  dock: { width: '92%', alignSelf: 'center', padding: 5, gap: 0, marginBottom: 4 },
+  floating: { position: 'absolute', bottom: 0 },
+  item: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    gap: 3,
+    paddingVertical: 6,
+    borderRadius: 30,
+  },
+  highlight: { backgroundColor: 'rgba(164,71,41,0.11)' },
+  unreadDot: {
+    position: 'absolute',
+    top: -1,
+    right: -4,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: color.paper,
+    backgroundColor: '#FF3B30',
+  },
+});

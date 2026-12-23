@@ -169,3 +169,27 @@ test('live replies and attachment labels count toward the chat cache limit', () 
   cache.display(session, [row, { role: 'assistant', text: 'x'.repeat(1_000_000) }]);
   assert.equal(cache.get(session), undefined);
 });
+
+test('history reads can finish while the same chat continues streaming', async (t) => {
+  const { opened, link, accept } = fixture(t);
+  const c = connection(link);
+  const viewer = c.chat('current');
+  const { receive, send } = accept();
+  const chat = receive();
+  const frames = [];
+  viewer.onmessage = ({ data }) => frames.push(JSON.parse(data));
+  const list = c.request({ path: '/sessions', method: 'GET' }, new AbortController().signal);
+  const read = receive();
+  assert.equal(read.path, '/sessions');
+  send({ id: chat.id, frame: { type: 'text', text: 'First' } });
+  send({ id: read.id, status: 200, data: { enabled: true, sessions: [{ id: 'current' }] } });
+  assert.equal((await list).data.sessions[0].id, 'current');
+  send({ id: chat.id, frame: { type: 'text', text: ' second' } });
+  assert.deepEqual(
+    frames.map((frame) => frame.text),
+    ['First', ' second'],
+  );
+  assert.equal(opened.length, 1);
+  viewer.sendFrame({ type: 'stop' });
+  assert.deepEqual(receive(), { id: chat.id, frame: { type: 'stop' } });
+});
