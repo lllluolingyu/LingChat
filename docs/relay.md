@@ -25,6 +25,21 @@ the stream. Foreground refreshes and chat share one encrypted phone connection.
 These optimizations require matching home and mobile builds and work with the
 existing relay service and device pairing.
 
+For the mobile app's five-minute background window, update the relay as well.
+Older relays can drop a suspended phone after a missed 20-second heartbeat.
+The current relay allows 320 seconds for a phone to answer once the home
+computer has accepted its stream. It sends WebSocket control frames every
+45 seconds to keep the proxy connection open. Keep the proxy read timeout
+above that interval. Home registration, pending joins and device access
+checks keep their usual limits. iOS or a network change can still close
+the connection earlier.
+
+For the systemd installation below, replace only
+`/opt/lingchat-relay/relay.py` with the updated file, restart
+`lingchat-relay.service` and check `/healthz`. For Docker, rebuild and
+recreate only the relay container. Active links briefly disconnect during
+the restart. Keep the existing registration key and phone pairing.
+
 Paired phones have access to the active profile's history and tools, including
 profiles you later switch to on this computer and relay. Review **Devices**
 before exposing additional capabilities. The desktop UI and device management

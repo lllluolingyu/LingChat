@@ -27,6 +27,10 @@ PATH = "/relay/v1"
 ID = re.compile(r"[a-zA-Z0-9_-]{43}")
 LIMIT = 16
 MAX_CONNECTIONS = 128
+# An iPhone can stop answering pings while iOS suspends it. Allow the
+# five-minute mobile grace period plus one heartbeat for its return.
+PHONE_PONG_TIMEOUT = 5 * 60 + 20
+PROXY_KEEPALIVE = 45
 
 
 def read_key(path: Path) -> str:
@@ -55,10 +59,23 @@ async def _copy(source: ServerConnection, target: ServerConnection) -> None:
         await target.send(data)
 
 
+async def _keep_proxy_open(phone: ServerConnection) -> None:
+    # websockets pauses its ping loop until the outstanding pong arrives.
+    # Unsolicited pongs keep the proxy's 75 s read deadline alive without
+    # adding pending ping waiters or sending any application payload.
+    while True:
+        await asyncio.sleep(PROXY_KEEPALIVE)
+        await phone.pong()
+
+
 async def _bridge(phone: ServerConnection, host: ServerConnection) -> None:
+    # Restrict the longer deadline to a phone with an accepted host stream.
+    # Host/control sockets and pending joins keep their normal short limits.
+    phone.ping_timeout = PHONE_PONG_TIMEOUT
     tasks = [
         asyncio.create_task(_copy(phone, host)),
         asyncio.create_task(_copy(host, phone)),
+        asyncio.create_task(_keep_proxy_open(phone)),
     ]
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

@@ -25,7 +25,14 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from lingchat.__main__ import main
-from lingchat.relay import PATH, Relay, init_key, read_key
+from lingchat.relay import (
+    PATH,
+    PHONE_PONG_TIMEOUT,
+    PROXY_KEEPALIVE,
+    Relay,
+    init_key,
+    read_key,
+)
 from lingchat.relay_client import RelayClient
 from lingchat.server import create_app
 from tests.test_auth import FakeLLM, _write_profile
@@ -155,6 +162,53 @@ async def test_loopback_service_and_registration(tmp_path):
                 with pytest.raises(ConnectionClosed):
                     await phone.recv()
     assert not relay.hosts and not relay.waiting
+
+
+async def test_only_bridged_phone_can_pause_pongs(monkeypatch):
+    assert PHONE_PONG_TIMEOUT >= 300
+    assert 0 < PROXY_KEEPALIVE < 75
+    monkeypatch.setattr("lingchat.relay.PROXY_KEEPALIVE", 0.04)
+    key = secrets.token_urlsafe(32)
+    route = secrets.token_urlsafe(32)
+    relay = Relay(key)
+    async with (
+        serve(
+            relay.handle, "127.0.0.1", 0, ping_interval=0.1, ping_timeout=0.1
+        ) as server,
+        asyncio.timeout(6),
+    ):
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}" + PATH
+        async with (
+            connect(url, proxy=None) as control,
+            connect(url, proxy=None) as phone,
+            connect(url, proxy=None) as peer,
+        ):
+            await control.send(f"host {route} {key}")
+            assert await control.recv() == "ready"
+            await phone.send(f"join {route}")
+            offer = await control.recv()
+            await peer.send(f"accept {offer.split()[1]} {key}")
+            await phone.send(b"hello")
+            assert await peer.recv() == b"hello"
+            for conn in server.connections:
+                expected = (
+                    PHONE_PONG_TIMEOUT
+                    if conn.remote_address == phone.local_address
+                    else 0.1
+                )
+                assert conn.ping_timeout == expected
+            # Suspend the client's WebSocket processing. Normal heartbeat
+            # deadlines would close the stream before the app gets back.
+            phone.transport.pause_reading()
+            try:
+                await asyncio.sleep(0.35)
+                await peer.send(b"waiting")
+            finally:
+                phone.transport.resume_reading()
+            assert await phone.recv() == b"waiting"
+            await phone.send(b"resumed")
+            assert await peer.recv() == b"resumed"
+    assert not relay.hosts and not relay.waiting and not relay._counts
 
 
 @pytest.mark.parametrize("expected", ["certificate", "rejected"])
