@@ -5,6 +5,25 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
+### Added
+
+- LingChat, AgentGUI and the mobile app confirm when a message is accepted.
+  Reconnecting can recover a missed receipt without resending the message.
+- The mobile app can upload files and photos, copy replies and fork a
+  conversation from a saved reply.
+
+### Changed
+
+- LingChat supports LingCore 0.8.x and retains 0.7.3 as its minimum.
+  Close all frontends before [upgrading a shared profile](README.md#install-and-run).
+  LingCore 0.8.0 migrates session databases to schema v5.
+- Mobile reuses the relay connection across short app switches, preserves
+  chat position and refreshes saved conversations in the background.
+- The browser and mobile interfaces share updated light and dark themes.
+  Mobile adds portrait icons and a persistent conversation drawer.
+
 ## [0.7.5] - 2026-12-22
 
 ### Changed
@@ -463,7 +482,8 @@ Notable user-facing LingChat changes are documented here. The project follows
 - The initial untagged browser frontend streamed LingCore responses over
   WebSocket and prompted for tool confirmation.
 
-[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.7.5...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/lllluolingyu/LingChat/compare/v0.7.5...v0.8.0
 [0.7.5]: https://github.com/lllluolingyu/LingChat/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/lllluolingyu/LingChat/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/lllluolingyu/LingChat/compare/v0.7.2...v0.7.3
