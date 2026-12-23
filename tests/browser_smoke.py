@@ -138,7 +138,7 @@ async def check(browser, gui):
       window.WebSocket = class extends EventTarget {
         static CONNECTING = 0; static OPEN = 1; static CLOSED = 3;
         constructor(url) {
-          super(); this.readyState = 0; __sockets.push(this);
+          super(); this.url = url; this.readyState = 0; __sockets.push(this);
           setTimeout(() => {
             this.readyState = 1; this.dispatchEvent(new Event('open'));
             const session = new URL(url).searchParams.get('session') || 'session-a';
@@ -444,11 +444,19 @@ async def check(browser, gui):
     select = page.locator(".session-select").nth(1)
     await select.focus()
     assert await page.locator(".session-actions button").nth(2).is_visible()
+    # Delivery checks reconnect earlier. Count only the switch and wait for
+    # its new connection, since the URL changes before the old socket closes.
+    sockets_before = await page.evaluate("__sockets.length")
     await select.press("Space")
     await wait(
         page,
-        "location.hash === '#session-b' && __sockets.length === 3 && !document.querySelector('#attach').disabled",
+        """location.hash === '#session-b'
+        && __sockets.at(-1).readyState === WebSocket.OPEN
+        && new URL(__sockets.at(-1).url).searchParams.get('session') === 'session-b'
+        && !document.querySelector('#attach').disabled""",
     )
+    assert await page.evaluate("__sockets.length") == sockets_before + 1
+    assert await page.evaluate("__sockets.at(-2).readyState === WebSocket.CLOSED")
     await page.evaluate("__reads.shift()()")
     await page.wait_for_timeout(50)
     assert await page.locator(".attachment-chip").count() == 0
