@@ -144,6 +144,7 @@ opens only when you visit Chat. Sending waits for its own live connection.
 | Inbox | On Home change events during chat, with a 30-second fallback while the app is active. |
 | History | On first sync and when reopened after five minutes. Chat connections update titles and accepted messages move chats to the top. |
 | Device | After 24 hours or when Home returns device details during another check. |
+| Home health | On opening Device, on return to the foreground and every 30 seconds while viewing Device. Tap Refresh for a new check. |
 
 Opening Notification Center leaves the chat and connection in place. When
 the app enters the background, it pauses polling and retries. For up to five
@@ -160,6 +161,13 @@ the same window. A dropped connection can still require a new handshake.
 Cached views stay visible during a refresh. Changes made elsewhere while
 disconnected may take until the next refresh to appear. Pull to refresh,
 or tap the selected Today or Inbox tab again.
+
+**Device → Home health** shows the last scheduler scan, relay connection,
+database access, default model setup, active work and notification queue.
+The panel requires a paired phone and a Home server that advertises health.
+If the connection fails, the panel clears the last report. Check
+[`lingchat service status` on the computer](../docs/home-service.md#read-the-health-report)
+when the phone cannot reach Home. Service controls stay on the computer.
 
 **Device → Connection timings** shows the latest 16 measurements in memory.
 Socket open and Handshake are parts of the initial connection. Startup

@@ -22,7 +22,7 @@ from lingchat.mobile import API
 _CHUNK = 60_000
 _LIMIT = 16 * 1024 * 1024
 _REQUEST = re.compile(
-    r"/(?:claim|exchange|me|bootstrap|today|inbox|sessions(?:/[a-f0-9]{32}/fork)?|ws)"
+    r"/(?:claim|exchange|me|bootstrap|today|health|inbox|sessions(?:/[a-f0-9]{32}/fork)?|ws)"
 )
 
 

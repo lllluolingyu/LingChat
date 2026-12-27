@@ -55,6 +55,7 @@ from pydantic import BaseModel, Field, StrictInt
 
 from lingchat._web import install_browser_assets
 from lingchat.devices import Devices
+from lingchat.health import Health
 from lingchat.home import InboxAction, inbox
 from lingchat.model_selection import choose_start
 from lingchat.protocol import _content_disposition, _replay_events, _stored_to_display
@@ -63,7 +64,10 @@ from lingchat.session import LLMFactory, WebSession
 from lingchat.session import shell_runner_label as shell_runner_label
 
 if TYPE_CHECKING:
+    from lingcore.home.activity import HomeActivity
+
     from lingchat.encrypted import EncryptedMobile
+    from lingchat.service.browser import BrowserLink
 
 
 def _find_web_dir() -> Path:
@@ -98,12 +102,13 @@ def create_app(
     host_home: bool = False,
     lark_config: str | None = None,
     telegram_config: str | None = None,
-    home_service: AbstractAsyncContextManager[None] | None = None,
+    home_service: AbstractAsyncContextManager[HomeActivity | None] | None = None,
     mobile_origin: str | None = None,
     mobile_wifi: str | None = None,
     mobile_relay: str | None = None,
     relay_key_file: Path | None = None,
     device_directory: Path | None = None,
+    browser_link: BrowserLink | None = None,
 ) -> FastAPI:
     """Build the FastAPI app for a given profile.
 
@@ -191,6 +196,11 @@ def create_app(
         print(f"lingchat: {notice}")
     # Runtimes outlive their viewers. None reserves a session during deletion.
     attached: dict[str, WebSession | None] = {}
+    health = (
+        Health(home_profile, store, channel, attached)
+        if getattr(home_profile, "home", None) is not None
+        else None
+    )
     shutting_down = False
 
     @asynccontextmanager
@@ -205,9 +215,11 @@ def create_app(
                     home_profile, lark=lark_config, telegram=telegram_config
                 )
             async with (
-                service if service is not None else nullcontext(),
+                service if service is not None else nullcontext() as activity,
                 channel.listen() if channel else nullcontext(),
             ):
+                if health is not None:
+                    health.activity = activity
                 yield
         finally:
             shutting_down = True
@@ -229,6 +241,9 @@ def create_app(
     app.state.auth_token = token
     app.state.profile = profile
     app.state.sessions = attached
+    app.state.health = health
+    if browser_link is not None and token is not None:
+        browser_link.install(app)
 
     async def _require_token(
         x_lingchat_token: str | None = Header(default=None),
@@ -240,6 +255,13 @@ def create_app(
     from lingchat.superagent import install_panel
 
     install_panel(app, profile, _require_token, authenticated=require_auth)
+
+    @app.get("/api/home/health", dependencies=[Depends(_require_token)])
+    async def home_health(response: Response) -> dict[str, Any]:
+        if not require_auth or health is None:
+            raise HTTPException(404, "Home health unavailable")
+        response.headers["Cache-Control"] = "no-store"
+        return await health.report()
 
     @app.get("/api/home/inbox", dependencies=[Depends(_require_token)])
     def home_inbox() -> dict[str, Any]:
@@ -272,7 +294,7 @@ def create_app(
 
     async def serve(ws: WebSocket, session: str | None) -> None:
         await ws.accept()
-        if shutting_down:
+        if shutting_down or (health and health.paused()):
             await ws.close(code=1012)
             return
         # Even a history-disabled profile can reattach while this server lives.
@@ -310,6 +332,7 @@ def create_app(
                             store=store,
                             session_id=sid,
                             start_model=model,
+                            paused=health.paused if health else None,
                         )
                     except ConfigError as exc:
                         model = await choose_start(ws, sid, profile, exc)
@@ -337,6 +360,8 @@ def create_app(
         # Keep management reachable even if the conversation is locked or
         # the selected model can't start.
         data = await list_sessions()
+        if health is not None and require_auth:
+            data["home_enabled"] = True
         if devices is not None:
             data["devices_enabled"] = True
         return data
@@ -510,7 +535,9 @@ def create_app(
         async def fork_mobile(sid: str, through_seq: int | None) -> dict[str, Any]:
             return await fork_session(sid, _ForkBody(through_seq=through_seq))
 
-        install_mobile(app, devices, profile, token, serve, list_sessions, fork_mobile)
+        install_mobile(
+            app, devices, profile, token, serve, list_sessions, fork_mobile, health
+        )
 
     @app.get("/")
     async def index() -> FileResponse:

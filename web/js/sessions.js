@@ -31,7 +31,7 @@ const menuBtn = $("menu-btn");
 const sidebarClose = $("sidebar-close");
 const backdrop = $("backdrop");
 
-let sessionId = (location.hash || "").replace(/^#/, "") || null;
+let sessionId = location.hash.startsWith("#token=") ? null : location.hash.slice(1) || null;
 let pendingForkEdit = null; // {session, seq, text}; consumed after fork reconnect
 
 // Monotonic guard for async thread loads: each loadThread() invalidates every

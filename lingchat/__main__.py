@@ -28,6 +28,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="lingchat",
         description="Serve a LingCore agent over a browser chat UI.",
+        epilog="For a managed Home service, run lingchat service --help.",
     )
     # No default profile: serving an agent is serving whatever that agent can
     # do (a coding profile can run shell commands), so the operator names the
@@ -104,7 +105,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parse_args(argv)
+    raw = sys.argv[1:] if argv is None else argv
+    if raw[:1] == ["service"]:
+        from lingchat.service.cli import main as manage
+
+        return manage(raw[1:])
+    args = _parse_args(raw)
     if (
         args.mobile_origin is not None
         or args.mobile_wifi is not None

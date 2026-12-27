@@ -186,6 +186,10 @@ async def test_wifi_pair_chat_revoke_and_restart(monkeypatch, tmp_path):
         assert decision.status_code == 200
         token = (await call(poll, "/exchange", "POST"))["data"]["token"]
         assert (await call(token, "/me"))["data"]["id"] == invitation["id"]
+        # The encrypted channel forwards health to the authenticated app, even
+        # when the host profile has no Home. Management stays off the wire.
+        assert (await call(token, "/health"))["status"] == 404
+        assert await call(token, "/service/restart") == 1008
         assert (await call(poll, "/exchange", "POST"))["status"] == 410
         async with Phone(wifi).open(origin) as chat:
             await chat.write(method="WS", path="/ws", token=token)

@@ -16,6 +16,7 @@ export type Me = {
   expires: number;
   today: boolean;
   inbox: boolean;
+  health?: boolean;
 };
 // A device stays paired across profile switches. Keep the last conversation
 // specific to its session store, and support older single-profile servers.
@@ -46,7 +47,12 @@ export type Agenda = {
   };
   reminders?: { items?: { at: string; label: string; state: string }[] };
   tasks?: Record<string, { tasks: { title: string; id: number }[] }>;
-  home?: { service?: string };
+  home?: {
+    service?: string;
+    scan_recent?: boolean;
+    pending_after_failure?: number;
+    paused_deliveries?: number;
+  };
 };
 export const api = '/api/mobile/v1';
 const key = /^[A-Za-z0-9_-]{43}$/;

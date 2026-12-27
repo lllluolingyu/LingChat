@@ -1,5 +1,6 @@
 import { installSuperagentPanel, renderRunProgress } from "./superagent.js";
 import { installDevices } from "./devices.js";
+import { installHealth } from "./health.js";
 // LingChat browser client — composition root.
 //
 // Wires the modules together and owns what's left: the protocol dispatch
@@ -591,7 +592,10 @@ initConnection({
 
 syncThemeLabel();
 connect();
-refreshSessions().then(configureDevices);
+refreshSessions().then((data) => {
+  configureDevices(data);
+  if (data?.home_enabled) installHealth(api);
+});
 focusInput();
 
 installSuperagentPanel(api);

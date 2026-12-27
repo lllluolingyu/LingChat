@@ -97,6 +97,7 @@ async def check(browser, gui):
     from lingchat._web import CONTENT_SECURITY_POLICY
     from tests.browser_delivery import check_delivery
     from tests.browser_edit import check_edit
+    from tests.browser_health import HEALTHY, check_health
     from tests.browser_models import check_models
     from tests.browser_steering import check_steering
 
@@ -189,10 +190,13 @@ async def check(browser, gui):
             )
         elif path == "/api/home/sessions":
             await route.fulfill(json={"sessions": [{"id": "s1", "title": "Trip"}]})
+        elif path == "/api/home/health":
+            await route.fulfill(json=HEALTHY)
         elif path == "/api/sessions":
             await route.fulfill(
                 json={
                     "enabled": True,
+                    "home_enabled": not gui,
                     "sessions": [
                         {
                             "id": value,
@@ -257,6 +261,8 @@ async def check(browser, gui):
     await page.route("http://lingchat.test/**", serve)
     await page.goto("http://lingchat.test/#session-a")
     await wait(page, "document.querySelectorAll('.tool-card').length === 20")
+    if not gui:
+        await check_health(page)
     await check_models(page, hello)
     await check_steering(page, hello)
     await check_delivery(page, hello, gui, wait)

@@ -1,0 +1,49 @@
+#home-health {
+  margin: 0 12px;
+  border-top: 1px solid var(--border);
+  max-height: min(52vh, 440px);
+  overflow: auto;
+  font-size: 0.81rem;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+#home-health summary, #home-health footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 12px 6px;
+}
+#home-health summary { cursor: pointer; font-weight: 550; }
+#home-health summary::-webkit-details-marker { display: none; }
+#home-health summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  margin: -3px 3px 0 2px;
+}
+#home-health[open] summary::after { transform: rotate(225deg); margin-top: 3px; }
+#home-health output { margin-left: auto; color: var(--muted-solid); }
+#home-health[data-state="healthy"] output { color: var(--ok); }
+#home-health[data-state="degraded"] output, #home-health p { color: var(--warn); }
+#home-health p { margin: 0 6px 10px; line-height: 1.45; }
+#home-health dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px;
+  margin: 0 6px;
+}
+#home-health dt, #home-health time { color: var(--muted-solid); }
+#home-health dd { text-align: right; margin: 0; overflow-wrap: anywhere; }
+#home-health time { font-size: 0.75rem; }
+#home-health button { color: var(--accent); font: inherit; border: none; padding: 6px; background: none; cursor: pointer; }
+#home-health button:disabled { opacity: 0.6; }
+
+@media (max-height: 760px) {
+  #home-health { max-height: 56vh; }
+  #home-health dl { row-gap: 3px; }
+  #home-health summary, #home-health footer { padding-block: 8px; }
+}

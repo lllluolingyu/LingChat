@@ -9,13 +9,22 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal, Never
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSocket
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Request,
+    Response,
+    WebSocket,
+)
 from lingcore.agent import Agent
 from lingcore.config import AgentProfile
 from lingcore.message import Message, ToolCall
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from lingchat.devices import Device, Devices, bearer
+from lingchat.health import Health
 from lingchat.home import InboxAction, inbox
 
 API = "/api/mobile/v1"
@@ -52,6 +61,7 @@ def install_mobile(
     serve: Callable[[WebSocket, str | None], Awaitable[None]],
     sessions: Callable[[], Awaitable[dict[str, Any]]],
     fork: Callable[[str, int | None], Awaitable[dict[str, Any]]],
+    health: Health | None,
 ) -> None:
     async def owner(request: Request) -> None:
         # A separate loopback authority keeps the launch token and pairing
@@ -118,6 +128,7 @@ def install_mobile(
             "id": device.id,
             "expires": device.expires,
             "inbox": bool(getattr(profile, "home", None)),
+            "health": health is not None,
             "today": "agenda_read" in profile.initial_tool_set(),
         }
 
@@ -128,6 +139,13 @@ def install_mobile(
     @mobile.get("/sessions", dependencies=[Depends(paired)])
     async def list_sessions() -> dict[str, Any]:
         return {**await sessions(), "profile_id": devices.profile_id}
+
+    @mobile.get("/health", dependencies=[Depends(paired)])
+    async def home_health(response: Response) -> dict[str, Any]:
+        if health is None:
+            raise HTTPException(404, "Home health unavailable")
+        response.headers["Cache-Control"] = "no-store"
+        return {**await health.report(), "profile_id": devices.profile_id}
 
     @mobile.post("/sessions/{sid}/fork", dependencies=[Depends(paired)])
     async def fork_session(sid: str, body: Fork | None = None) -> dict[str, Any]:

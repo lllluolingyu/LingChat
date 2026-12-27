@@ -26,17 +26,17 @@ const confirmDeny = $("confirm-deny");
 // Per-launch auth token: taken from the page URL (?token=...) the server
 // prints at startup, and sent on every WebSocket handshake and REST call.
 // Persisted to sessionStorage so this tab survives reloads after the token
-// is scrubbed from the URL — and scrubbed eagerly (only once safely stored)
-// so the address bar / history / screenshots don't carry it around.
+// is scrubbed from the URL. A managed login fragment is never a session id.
 const AUTH_TOKEN = (() => {
-  const fromUrl = new URLSearchParams(location.search).get("token") || "";
+  const managed = new URLSearchParams(location.hash.slice(1)).get("token");
+  const fromUrl = managed || new URLSearchParams(location.search).get("token") || "";
   if (fromUrl) {
     try {
       sessionStorage.setItem("lingchat-token", fromUrl);
-      history.replaceState(null, "", location.pathname + (location.hash || ""));
     } catch {
-      /* storage unavailable (e.g. blocked): keep the token in the URL */
+      /* With storage disabled, sign in again after a reload. */
     }
+    history.replaceState(null, "", location.pathname + (managed ? "" : location.hash || ""));
     return fromUrl;
   }
   try {

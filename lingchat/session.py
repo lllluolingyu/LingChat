@@ -95,8 +95,11 @@ class WebSession:
         store: SessionStore | None = None,
         session_id: str | None = None,
         start_model: str | None = None,
+        paused: Callable[[], bool] | None = None,
     ) -> None:
         self.channel = LiveChannel(ws)
+        self._paused = paused
+        self._editing = False
         self._closed = False
         self.profile = profile
         self._base_dir = base_dir
@@ -491,7 +494,16 @@ class WebSession:
         await self.channel.send(msg, replay=replay, end_turn=end_turn)
 
     @property
+    def in_operation(self) -> bool:
+        """Include the handoff between rewinding history and starting a turn."""
+        return self._editing or self._stopping or self._working
+
+    @property
     def busy(self) -> bool:
+        return self._working or (self._paused is not None and self._paused())
+
+    @property
+    def _working(self) -> bool:
         return (
             self._selecting
             or self.channel.steering.queued is not None
@@ -660,7 +672,11 @@ class WebSession:
             elif kind == "stop":
                 await self.stop_turn()
             elif kind == "edit":
-                await self._edit_turn(msg.get("seq"), msg.get("text", ""))
+                self._editing = True
+                try:
+                    await self._edit_turn(msg.get("seq"), msg.get("text", ""))
+                finally:
+                    self._editing = False
             elif kind == "confirm_response":
                 raw_id = msg.get("id")
                 if raw_id is not None and not isinstance(raw_id, str):

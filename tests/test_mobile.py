@@ -504,6 +504,11 @@ def test_mobile_resume_and_review_reminder(tmp_path):
             response["id"] = frame["id"]
             ws.send_json({**response, "scope": "session"})
             assert ws.receive_json()["type"] == "error"
+        # A disconnected phone can still have an outstanding approval. A
+        # managed restart must leave that turn available for the next viewer.
+        report = c.get(API + "/health", headers=phone).json()
+        assert report["active_turns"] == 1 and "Water plants" not in str(report)
+        assert not c.portal.call(c.app.state.health.prepare_stop)
         with c.websocket_connect(WS + "?session=" + sid, headers=phone) as ws:
             restored = ws.receive_json()
             assert restored["approvals"] == [frame]

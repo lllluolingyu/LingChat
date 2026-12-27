@@ -17,6 +17,8 @@ import { Button, S, Section, color } from './ui';
 import Pair from './Pair';
 import { Chat } from './Chat';
 import { Connecting, Diagnostics } from './Diagnostics';
+import { HomeHealth } from './HomeHealth';
+import { homeWarning } from './health';
 import { updatePreview } from './preview';
 import { currentDay } from './content';
 import { useRemote, type RemoteOptions } from './useRemote';
@@ -241,6 +243,15 @@ function Remote(options: RemoteOptions) {
                   </>
                 )}
               </View>
+              {verified && me?.health && (
+                <HomeHealth
+                  link={link}
+                  activity={activity}
+                  profileId={me.profile_id}
+                  profileChanged={profileChanged}
+                  expired={expired}
+                />
+              )}
               <Diagnostics timings={timings} />
               <View style={S.spacer} />
               <Button icon={Unplug} label="Unpair this phone" onPress={confirmUnpair} subtle />
@@ -322,6 +333,7 @@ function Today({
   ask: (text: string) => void;
 }) {
   const rows = data ? timeline(data, now) : [];
+  const warning = homeWarning(data?.home);
   const next = rows.find((r) => r.next);
   return (
     <>
@@ -350,11 +362,7 @@ function Today({
           <Text style={S.muted}>
             {data.date} · {data.timezone} · As of {data.as_of.slice(11, 16)}
           </Text>
-          {data.home?.service && data.home.service !== 'running' && (
-            <Text style={S.alert}>
-              Home scheduler · {data.home.service}. Reminder delivery may be delayed.
-            </Text>
-          )}
+          {warning ? <Text style={S.alert}>{warning}</Text> : null}
           {data.incomplete?.length > 0 && (
             <Text style={S.alert}>Partial agenda · {data.incomplete.join(', ')}</Text>
           )}

@@ -10,12 +10,14 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import AsyncIterator
 from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urljoin
 
 from lingcore.llm import LLMChunk
+from lingcore.profiles import initialize_profile
 from starlette.testclient import TestClient
 
 import agentgui
@@ -33,6 +35,36 @@ class OfflineModel:
         yield LLMChunk(finish_reason="stop")
 
 
+def check_home(root: Path) -> None:
+    """Exercise the installed service entry point without touching system services."""
+    for args in (
+        ["-m", "lingchat", "service", "--help"],
+        ["-c", "import lingchat.service.runner"],
+    ):
+        subprocess.run([sys.executable, "-I", *args], check=True, capture_output=True)
+    daily = initialize_profile("daily", destination=root / "daily")
+    app = create_legacy(daily, host_home=True, auth_token="wheel-test")
+    with TestClient(app) as client:
+        assert client.get("/api/home/health").status_code == 401
+        assert app.state.health.activity is not None
+        deadline = time.monotonic() + 8
+        while True:
+            response = client.get(
+                "/api/home/health", headers={"X-LingChat-Token": "wheel-test"}
+            )
+            assert response.status_code == 200
+            report = response.json()
+            assert report["home"] == "running" and report["sessions"] == "readable"
+            if report["scheduler"] == "healthy":
+                assert report["database"] == "readable"
+                break
+            assert time.monotonic() < deadline, (
+                "Home scheduler never completed its initial scan"
+            )
+            time.sleep(0.25)
+    print("Installed Home manager, scheduler and authenticated health checks passed")
+
+
 def main() -> None:
     for package in (lingchat, agentgui):
         assert package.__file__ is not None
@@ -48,6 +80,7 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix="lingchat-wheel-") as directory:
         root = Path(directory)
+        check_home(root)
         profile = root / "config.yaml"
         profile.write_text(
             f"name: wheel-check\nworkspace: {root.as_posix()}\n"
@@ -91,6 +124,7 @@ def main() -> None:
                 assert any(path.endswith(".woff2") for path in seen)
                 assert client.get("/api/sessions").status_code == 200
                 if app is apps[0]:
+                    assert {"/js/health.js", "/health.css"} <= seen
                     # Exercise the installed core's Final event and stored reply
                     # boundary, including the minimum supported release.
                     with client.websocket_connect("/ws") as ws:

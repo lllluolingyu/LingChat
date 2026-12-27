@@ -239,7 +239,7 @@ export function useRemote(
               return profileChanged();
             if (!selected.current) setSession(last);
           }
-          if (!known || info.expires !== known.expires) {
+          if (!known || info.expires !== known.expires || info.health !== known.health) {
             identity.current = info;
             setMe(info);
           }
@@ -265,7 +265,7 @@ export function useRemote(
             return result;
           }, pulled || verify);
           if (info && !matchesProfile(info, known)) return profileChanged();
-          if (info && info.expires !== known.expires) {
+          if (info && (info.expires !== known.expires || info.health !== known.health)) {
             identity.current = info;
             setMe(info);
           }
