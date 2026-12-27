@@ -5,6 +5,25 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-27
+
+### Added
+
+- LingChat, AgentGUI and [LingChat Mobile](mobile/README.md#switch-models-and-reasoning-effort)
+  can switch models and reasoning effort between turns when the profile
+  offers a choice. Each chat remembers its selection.
+
+### Changed
+
+- LingChat now requires LingCore 0.8.1 or later in the 0.8 series.
+  Upgrade both packages together for safe message editing.
+
+### Fixed
+
+- If an edit fails to reopen a chat, both browser interfaces keep the
+  original conversation and the draft. Retry or cancel the edit without
+  reloading the page. AgentGUI also keeps rejected edits out of replay.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added
@@ -482,7 +501,8 @@ Notable user-facing LingChat changes are documented here. The project follows
 - The initial untagged browser frontend streamed LingCore responses over
   WebSocket and prompted for tool confirmation.
 
-[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/lllluolingyu/LingChat/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/lllluolingyu/LingChat/compare/v0.7.5...v0.8.0
 [0.7.5]: https://github.com/lllluolingyu/LingChat/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/lllluolingyu/LingChat/compare/v0.7.3...v0.7.4

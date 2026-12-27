@@ -252,13 +252,13 @@ UIs share the accounting and rendering (`lingchat/shared/usage.js`,
 
 ## Install and run
 
-Use LingCore 0.8.0 with LingChat 0.8.0. Close all frontends before
-upgrading a shared profile. LingCore 0.8.0 migrates its session database
-to schema v5, which older versions cannot open.
+LingChat 0.8.1 requires Python 3.11 or newer and `lingcore>=0.8.1,<0.9.0`
+for safe message editing and model selection. A packaged installation
+resolves the compatible core automatically.
 
-LingChat supports Python 3.11 or newer and `lingcore>=0.7.3,<0.9.0`.
-Session commands and the full status card require LingCore 0.7.5 or later.
-A packaged installation resolves the compatible core automatically.
+Close all frontends before upgrading a shared profile. LingCore 0.8.1
+uses the same session schema as 0.8.0. Upgrading from 0.7.x migrates
+the database to schema v5, which older versions cannot open.
 
 ```bash
 pip install lingchat
