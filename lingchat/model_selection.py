@@ -4,25 +4,23 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 from lingcore.agent import Agent
 from lingcore.config import AgentProfile
 from lingcore.errors import ConfigError
+from lingcore.model_readiness import (
+    ModelReadiness,
+    ModelStart,
+    ModelUnavailable,
+    model_readiness,
+)
 
-if TYPE_CHECKING:
-    from lingcore.model_readiness import ModelReadiness
 
-
-def start_options(name: str | None = None) -> dict[str, Any]:
-    # The minimum supported LingCore (0.8.1) only has in-session switching.
-    if not hasattr(Agent, "model_readiness"):
-        return {}
-    from lingcore.model_readiness import ModelStart
-
+def start_options(name: str | None) -> ModelStart:
     # Only choose_start can supply a name, after checking explicit consent.
-    return {"model_start": ModelStart(name, confirm_history=name is not None)}
+    return ModelStart(name, confirm_history=name is not None)
 
 
 def _options(results: Iterable[ModelReadiness]) -> list[dict[str, Any]]:
@@ -47,24 +45,21 @@ async def choose_start(
     local: dict[str, str] = {}
     hint = "Check the profile with lingcore doctor and restart the server."
     history = False
-    if hasattr(Agent, "model_readiness"):
-        from lingcore.model_readiness import ModelUnavailable, model_readiness
-
-        if isinstance(error, ModelUnavailable):
-            items = await asyncio.to_thread(model_readiness, profile)
-            choices = _options(items)
-            for item in items:
-                if item.name == error.name:
-                    local["unavailable"] = item.name
-                    if item.key_env:
-                        local["key_env"] = item.key_env
-            history = error.history
-            hint = str(error)
-            for choice in choices:
-                if choice["name"] == error.name and choice["status"] == "ready":
-                    # A saved alias may have been repointed. The replacement
-                    # still has to pass Core's destination check under its lease.
-                    choice["status"] = "changed"
+    if isinstance(error, ModelUnavailable):
+        items = await asyncio.to_thread(model_readiness, profile)
+        choices = _options(items)
+        for item in items:
+            if item.name == error.name:
+                local["unavailable"] = item.name
+                if item.key_env:
+                    local["key_env"] = item.key_env
+        history = error.history
+        hint = str(error)
+        for choice in choices:
+            if choice["name"] == error.name and choice["status"] == "ready":
+                # A saved alias may have been repointed. The replacement
+                # still has to pass Core's destination check under its lease.
+                choice["status"] = "changed"
     frame: dict[str, Any] = {
         "type": "model_setup",
         "session": session,
@@ -113,9 +108,7 @@ def _selectable(agent: Agent | None) -> bool:
 async def picker(agent: Agent | None) -> dict[str, Any] | None:
     if agent is None or not _selectable(agent):
         return None
-    options = {}
-    if hasattr(agent, "model_readiness"):
-        options["choices"] = _options(await asyncio.to_thread(agent.model_readiness))
+    choices = _options(await asyncio.to_thread(agent.model_readiness))
     current = agent.current_model
     return {
         "names": list(agent.available_models()),
@@ -124,7 +117,7 @@ async def picker(agent: Agent | None) -> dict[str, Any] | None:
         "backend": current.backend,
         "efforts": list(current.efforts),
         "effort": current.effort,
-        **options,
+        "choices": choices,
     }
 
 

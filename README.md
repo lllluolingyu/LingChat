@@ -71,12 +71,10 @@ uv run lingcore doctor -p ../profiles/daily
 uv run lingchat -p ../profiles/daily
 ```
 
-With current checkouts of LingCore and LingChat, run
-`uv run lingcore doctor -p ../profiles/daily --all-models` to check
+Run `uv run lingcore doctor -p ../profiles/daily --all-models` to check
 every alias. Plain `doctor` checks the starting model. The extra checks
 may fail for optional providers you haven't configured. Neither command
-contacts a model provider. Released LingCore v0.8.1 supports the original
-picker. Update LingCore alongside LingChat for readiness and setup screens.
+contacts a model provider.
 
 The current [LingCore templates](https://github.com/lllluolingyu/LingCore/blob/main/docs/model-selection.md#choose-a-starting-model)
 also include Coding, Frontend, Teaching and Emotional support. Each of
@@ -321,11 +319,11 @@ UIs share the accounting and rendering (`lingchat/shared/usage.js`,
 
 ## Install and run
 
-LingChat 0.8.1 requires Python 3.11 or newer and `lingcore>=0.8.1,<0.9.0`
-for safe message editing and model selection. A packaged installation
+LingChat 0.8.2 requires Python 3.11 or newer and `lingcore>=0.8.2,<0.9.0`
+for model readiness checks and recovery. A packaged installation
 resolves the compatible core automatically.
 
-Close all frontends before upgrading a shared profile. LingCore 0.8.1
+Close all frontends before upgrading a shared profile. LingCore 0.8.2
 uses the same session schema as 0.8.0. Upgrading from 0.7.x migrates
 the database to schema v5, which older versions cannot open.
 

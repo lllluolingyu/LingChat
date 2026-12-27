@@ -139,7 +139,7 @@ class WebSession:
             llm=client,
             session_store=self._store,
             session_id=self._session_id,
-            **start_options(start_model),
+            model_start=start_options(start_model),
         )
         agent.background.enabled = True
         agent.tool_ctx.supports_async_confirm = True

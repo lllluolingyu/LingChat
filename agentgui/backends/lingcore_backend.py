@@ -308,7 +308,7 @@ class LingCoreBackend(BackendBase):
             llm=llm or (self.llm_factory() if self.llm_factory else None),
             session_store=self.native,
             session_id=self.session.native_id,
-            **start_options(start_model),
+            model_start=start_options(start_model),
         )
         agent.background.enabled = True
         agent.tool_ctx.supports_async_confirm = True

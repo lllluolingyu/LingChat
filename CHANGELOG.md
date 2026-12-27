@@ -5,10 +5,12 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-28
+
 ### Added
 
 - LingChat, AgentGUI and the mobile app show which profile models are
-  configured. With the current LingCore checkout, you can
+  configured. You can
   [recover an unavailable selection](README.md#switch-models-within-a-lingcore-chat)
   before opening a chat.
 - [Steer a running LingCore response](README.md#steer-a-running-response)
@@ -17,9 +19,16 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ### Changed
 
+- LingChat requires LingCore 0.8.2 or later in the 0.8 series for model
+  readiness checks and recovery.
 - AgentGUI labels the stock Coding profile by its purpose. The active
   provider and reasoning effort appear in the chat's model controls.
   Existing catalog IDs and custom labels stay unchanged.
+
+### Fixed
+
+- If you sign out before editing a message, both browser interfaces keep
+  the original conversation and the draft until you can sign in and retry.
 
 ## [0.8.1] - 2026-12-27
 
@@ -517,7 +526,8 @@ Notable user-facing LingChat changes are documented here. The project follows
 - The initial untagged browser frontend streamed LingCore responses over
   WebSocket and prompted for tool confirmation.
 
-[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/lllluolingyu/LingChat/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/lllluolingyu/LingChat/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/lllluolingyu/LingChat/compare/v0.7.5...v0.8.0
 [0.7.5]: https://github.com/lllluolingyu/LingChat/compare/v0.7.4...v0.7.5
