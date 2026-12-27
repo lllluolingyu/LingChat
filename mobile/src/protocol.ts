@@ -1,5 +1,5 @@
 // Pure wire handling shared with the Node contract tests. Never put credentials in URLs.
-import { readPicker, type ModelPicker } from './models.ts';
+import { readChoices, readPicker, type ModelOption, type ModelPicker } from './models.ts';
 
 export type Link = { origin: string; token: string };
 export type Invite = { origin: string; ticket: string };
@@ -232,6 +232,12 @@ export type Frame = {
   state?: DeliveryState;
   can_fork?: boolean;
   can_select_model?: boolean;
+  can_steer?: boolean;
+  turn_id?: string;
+  steered?: boolean;
+  queued_steer?: { client_id: string; text: string };
+  choices?: unknown;
+  has_history?: boolean;
   picker?: unknown;
   error?: string | null;
   seq?: number;
@@ -255,6 +261,9 @@ export type Frame = {
   partial_content?: string;
 };
 export type Chat = {
+  canSteer?: boolean;
+  turnId?: string;
+  setup?: { choices: ModelOption[]; history: boolean };
   picker?: ModelPicker;
   switching: boolean;
   modelError?: string;
@@ -280,7 +289,13 @@ export const empty: Chat = {
 function history(f: Frame): Chat {
   const rows = displayRows(f.history?.messages ?? []);
   if (f.active_command === '/compact') rows.push({ role: 'user', text: '/compact' });
-  const chat = { ...empty, rows, running: !!f.running };
+  const chat = {
+    ...empty,
+    rows,
+    running: !!f.running,
+    turnId: f.running && !f.active_command ? f.turn_id : undefined,
+    canSteer: f.can_steer === true,
+  };
   if (f.unconfirmed) {
     if (isStatusCommand(f.commands ?? [], f.unconfirmed.text))
       chat.statusDelivery = f.unconfirmed.delivery;
@@ -303,7 +318,13 @@ function updateDelivery(chat: Chat, f: Frame): Chat {
   if (index < 0) return chat;
   const rows = chat.rows.slice();
   rows[index] = { ...rows[index], delivery };
-  return { ...chat, rows };
+  const turnId =
+    chat.running &&
+    state === 'sent' &&
+    !/^\/(status|compact)(?:@\S+)?(?:\s|$)/i.test(rows[index].text.trim())
+      ? client_id
+      : undefined;
+  return { ...chat, rows, turnId };
 }
 
 export function reduce(chat: Chat, f: Frame): Chat {
@@ -316,14 +337,27 @@ export function reduce(chat: Chat, f: Frame): Chat {
     ),
   });
   switch (f.type) {
+    case 'model_setup':
+      return {
+        ...empty,
+        setup: { choices: readChoices(f.choices), history: f.has_history === true },
+      };
     case 'hello':
       return {
         ...(f.replay ?? []).reduce(reduce, history(f)),
         approvals: f.approvals ?? [],
         picker: f.can_select_model === true ? readPicker(f.picker) : undefined,
       };
+    case 'steer_started':
     case 'monitor':
-      return { ...history(f), running: true, picker: chat.picker, switching: chat.switching };
+      return {
+        ...history(f),
+        running: true,
+        turnId: f.type === 'steer_started' ? f.client_id : f.turn_id,
+        canSteer: chat.canSteer,
+        picker: chat.picker,
+        switching: chat.switching,
+      };
     case 'model_pending':
       return { ...chat, switching: true, modelError: undefined };
     case 'model_state': {
@@ -344,7 +378,13 @@ export function reduce(chat: Chat, f: Frame): Chat {
     case 'dismiss_model_error':
       return { ...chat, modelError: undefined };
     case 'model_disconnected':
-      return { ...chat, picker: undefined, switching: false, modelError: undefined };
+      return {
+        ...chat,
+        setup: undefined,
+        picker: undefined,
+        switching: false,
+        modelError: undefined,
+      };
     case 'sent': {
       const delivery: Delivery | undefined = f.client_id
         ? { id: f.client_id, state: 'sending' }
@@ -379,6 +419,7 @@ export function reduce(chat: Chat, f: Frame): Chat {
       }
       return {
         ...(text ? append(f.command ? 'note' : 'assistant', text) : chat),
+        turnId: undefined,
         partial: '',
         tool: '',
       };
@@ -404,7 +445,8 @@ export function reduce(chat: Chat, f: Frame): Chat {
       };
     case 'cancelled':
       return {
-        ...append('note', 'Stopped'),
+        ...(f.steered ? chat : append('note', 'Stopped')),
+        turnId: undefined,
         partial: '',
         approvals: [],
         tool: '',
@@ -412,6 +454,7 @@ export function reduce(chat: Chat, f: Frame): Chat {
     case 'error':
       return {
         ...append('note', f.message || 'Could not complete this request.'),
+        turnId: undefined,
         partial: '',
       };
     case 'turn_end':
@@ -423,6 +466,7 @@ export function reduce(chat: Chat, f: Frame): Chat {
         }),
         statusDelivery: undefined,
         running: false,
+        turnId: undefined,
         checkingStatus: false,
         partial: '',
         tool: '',

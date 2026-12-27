@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+from lingcore.agent import Agent
 from lingcore.config import AgentProfile, ConfigError
 
 from .backends._jsonrpc import JsonRpc
@@ -112,6 +113,23 @@ async def doctor(catalog: Catalog) -> dict[str, Any]:
                 }
             )
             continue
+        if hasattr(Agent, "model_readiness"):
+            from lingcore.model_readiness import model_readiness
+
+            items = await asyncio.to_thread(model_readiness, profile)
+            for item in items:
+                target = " · ".join(
+                    dict.fromkeys(filter(None, (item.name, item.model, item.backend)))
+                )
+                checks.append(
+                    {
+                        "name": f"Profile: {path}",
+                        "ok": item.ready,
+                        "detail": f"{profile.name} · {target} · {len(profile.tools)} tools · {item.hint}",
+                    }
+                )
+            continue
+        # LingCore 0.8.1 can check only the selected model.
         env = profile.llm.api_key_env
         if profile.llm.backend == "openai-siwc":
             from lingcore.siwc import SIWC_PLAN_SCOPE, SIWCAuth

@@ -56,6 +56,7 @@ from agentgui.protocol import (
 from agentgui.store import SessionRecord, Store
 from agentgui.usage import model_usage, timing_frame, usage_frame
 from lingchat.editing import close_replaced_agent, rebuild_for_edit
+from lingchat.model_selection import start_options
 
 from .base import ApproveFn, BackendBase, Capabilities, UserTurn
 
@@ -142,8 +143,10 @@ def event_frame(event: Any) -> Frame:
                     else {}
                 ),
             )
-        case TurnCancelled(reason):
-            return frame("cancelled", reason=reason)
+        case TurnCancelled(reason, steered=steered):
+            return frame(
+                "cancelled", reason=reason, **({"steered": True} if steered else {})
+            )
         case TodoUpdated(todos):
             return frame("todos", todos=[item.model_dump() for item in todos])
         case PluginNotice(plugin, hook, action, message):
@@ -219,6 +222,7 @@ class LingCoreBackend(BackendBase):
         self.cache, self.llm_factory = cache, llm_factory
         self.task: asyncio.Task[Any] | None = None
         self.agent: Agent | None = None
+        self.start_model: str | None = None
         self.native: SessionStore | None = None
         self._edited_from: int | None = None
         self.profile: AgentProfile
@@ -291,10 +295,10 @@ class LingCoreBackend(BackendBase):
         )
         if not session.native_id:
             self.save_native(new_session_id())
-        self.agent = self._build()
+        self.agent = self._build(start_model=self.start_model)
         self.sync_history()
 
-    def _build(self, llm: Any = None) -> Agent:
+    def _build(self, llm: Any = None, *, start_model: str | None = None) -> Agent:
         agent = Agent.from_profile(
             self.profile,
             confirm=self.confirm,
@@ -304,6 +308,7 @@ class LingCoreBackend(BackendBase):
             llm=llm or (self.llm_factory() if self.llm_factory else None),
             session_store=self.native,
             session_id=self.session.native_id,
+            **start_options(start_model),
         )
         agent.background.enabled = True
         agent.tool_ctx.supports_async_confirm = True

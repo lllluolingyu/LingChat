@@ -6,6 +6,7 @@
 // view), the composer with its attachment tray, the theme toggle, and boot.
 // Plain ES modules, no build step: the browser loads this file directly.
 
+import { createSteering } from "/shared/steering.js";
 import { createModelPicker } from "/shared/model-picker.js";
 import { createAttachmentQueue } from "/shared/attachments.js";
 import { newClientId } from "/shared/delivery.js";
@@ -165,6 +166,7 @@ function reloadTranscript(note = null) {
 }
 
 // --- slash-command menu -----------------------------------------------------
+const steering = createSteering({ input: inputEl, send: wsSend, onChange: updateSendState });
 const modelPicker = createModelPicker({
   send: wsSend,
   onChange: updateSendState,
@@ -183,17 +185,30 @@ const commands = createCommandMenu({
 });
 
 function handle(msg) {
+  steering.handle(msg);
   switch (msg.type) {
     case "home_inbox":
       selectInbox.update(msg.unread);
       break;
+    case "steer_started":
     case "monitor":
+      if (msg.type === "steer_started") { resetConfirms(); delivery.clear(); }
       transcriptSyncGeneration++;
       transcriptSyncing = false;
       renderSnapshot(msg.history || {});
       setTurnActive(msg.running !== false);
       if (msg.running !== false) showTyping();
       else hideTyping();
+      break;
+    case "model_setup":
+      transcriptSyncGeneration++;
+      transcriptSyncing = false;
+      setTurnActive(false);
+      agentChip.hidden = true;
+      commands.setCommands([]);
+      statusCard.reset([]);
+      selectInbox(null);
+      modelPicker.setup(msg);
       break;
     case "model_state":
       modelPicker.update(msg.picker, msg.error);
@@ -205,6 +220,7 @@ function handle(msg) {
       updateSendState();
       break;
     case "hello": {
+      connected = true;
       modelPicker.update(msg.picker);
       commandNote = null;
       selectInbox(msg.home_inbox ? `/api/sessions/${encodeURIComponent(msg.session)}/home/inbox` : null);
@@ -334,7 +350,7 @@ function handle(msg) {
       cancelPendingTools();
       resetConfirms();
       hideTyping();
-      addNote("system", msg.reason || t("note.stopped"));
+      addNote("system", msg.steered ? t("note.steered") : msg.reason || t("note.stopped"));
       break;
     case "edit_accepted":
       settleEdit();
@@ -402,6 +418,7 @@ function handle(msg) {
 // --- composer ----------------------------------------------------------------
 
 function updateSendState() {
+  steering.render(turnActive, connected && !transcriptSyncing && !modelPicker.pending && !attachments.items.length);
   modelPicker.lock(!connected || turnActive || transcriptSyncing);
   sendEl.disabled =
     modelPicker.pending ||
@@ -447,7 +464,8 @@ function renderAttachmentTray() {
 }
 
 function send() {
-  if (modelPicker.pending) return;
+  if (!connected || modelPicker.pending) return;
+  if (turnActive) return steering.submit();
   const text = inputEl.value;
   if (
     turnActive ||
@@ -459,6 +477,7 @@ function send() {
   const batch = attachments.items;
   const client_id = newClientId();
   if (!wsSend({ type: "user", client_id, text, attachments: batch })) return;
+  steering.expect(client_id, text);
 
   const checking = statusCard.begin(text);
   const row = checking ? null : addUserMessage(text, batch);
@@ -582,6 +601,7 @@ langToggle.addEventListener("click", () => setLang(nextLang()));
 // language and are cheapest to get right by replaying it.
 onLangChange(() => {
   modelPicker.render();
+  updateSendState();
   applyI18n();
   syncThemeLabel();
   syncLangLabel();
@@ -600,7 +620,7 @@ onLangChange(() => {
   renderAttachmentTray();
   if (busySession && busySession.session === getSessionId()) {
     showBusySession(busySession.session, busySession.external);
-  } else if (!turnActive && !transcriptSyncing) reloadTranscript();
+  } else if (connected && !turnActive && !transcriptSyncing) reloadTranscript();
 });
 
 // --- boot -------------------------------------------------------------------------
@@ -614,14 +634,15 @@ initConnection({
   getSession: getSessionId,
   onMessage: handle,
   onConnectedChange: (c) => {
-    connected = c;
+    // A transport can open before the selected model is ready.
+    if (!c) { connected = false; steering.disconnect(); }
     if (!c) modelPicker.update(null);
     if (!c) delivery.interrupt();
     if (!c) selectInbox(null);
     if (!c) attachments.reset();
     if (!c) { setTurnActive(false); resetConfirms(); }
     stopEl.disabled = !c || !turnActive;
-    attachEl.disabled = !c || turnActive || transcriptSyncing;
+    attachEl.disabled = !connected || turnActive || transcriptSyncing;
     updateSendState();
   },
   focusInput,

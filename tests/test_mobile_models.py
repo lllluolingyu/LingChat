@@ -63,6 +63,26 @@ tools: []
             assert hello["picker"] == {
                 "name": "quick",
                 "names": ["quick", "large", "offline"],
+                "choices": [
+                    {
+                        "name": "quick",
+                        "backend": "openai",
+                        "model": "fast-chat",
+                        "status": "ready",
+                    },
+                    {
+                        "name": "large",
+                        "backend": "openai",
+                        "model": "full-chat",
+                        "status": "ready",
+                    },
+                    {
+                        "name": "offline",
+                        "backend": "openai",
+                        "model": "unavailable",
+                        "status": "missing_key",
+                    },
+                ],
                 "model": "fast-chat",
                 "backend": "openai",
                 "efforts": ["low", "high"],

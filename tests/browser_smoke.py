@@ -98,6 +98,7 @@ async def check(browser, gui):
     from tests.browser_delivery import check_delivery
     from tests.browser_edit import check_edit
     from tests.browser_models import check_models
+    from tests.browser_steering import check_steering
 
     web = ROOT / ("agentgui/web" if gui else "web")
     context = await browser.new_context(viewport={"width": 1280, "height": 900})
@@ -257,6 +258,7 @@ async def check(browser, gui):
     await page.goto("http://lingchat.test/#session-a")
     await wait(page, "document.querySelectorAll('.tool-card').length === 20")
     await check_models(page, hello)
+    await check_steering(page, hello)
     await check_delivery(page, hello, gui, wait)
     await page.locator("#home-inbox summary").click()
     await wait(

@@ -1,3 +1,4 @@
+import { Steering } from './steering.ts';
 import { displayRows, type AttachmentInfo, type Frame, type Row } from './protocol.ts';
 
 type Snapshot = {
@@ -46,6 +47,7 @@ function fitsCache(rows: Row[]) {
 // Scoped to a single Remote component (one device and profile). Cache display
 // text and attachment labels in memory only. Never cache bytes or tool data.
 export class ChatCache {
+  readonly steering = new Steering();
   private entries = new Map<string, Snapshot>();
   // Keep outstanding labels across viewer changes and long suspensions,
   // separate from the verified history cursor.

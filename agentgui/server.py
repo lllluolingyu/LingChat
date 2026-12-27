@@ -452,7 +452,13 @@ def create_app(
             pass
         except Exception as exc:
             try:
-                await ws.send_json(frame("error", message=str(exc)).to_wire())
+                # Profile validation errors may embed expanded environment values.
+                message = (
+                    "Check the LingCore profile with lingcore doctor and restart AgentGUI."
+                    if isinstance(exc, ConfigError)
+                    else str(exc)
+                )
+                await ws.send_json(frame("error", message=message).to_wire())
                 await ws.close(code=4411)
             except (WebSocketDisconnect, RuntimeError):
                 pass

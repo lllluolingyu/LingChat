@@ -3,9 +3,71 @@ import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View } from '
 import { Check, ChevronDown, Cpu, Gauge, X } from 'lucide-react-native';
 import { ChatDialog } from './chrome/ChatDialog';
 import { Action, Button, color, S } from './ui';
-import type { ModelChange, ModelPicker } from './models';
+import {
+  destination,
+  optionLabel,
+  type ModelChange,
+  type ModelPicker,
+  type ModelOption,
+} from './models';
 
-type Menu = { kind: 'model' | 'effort' } | { kind: 'confirm'; name: string };
+export function ModelSetup({
+  setup,
+  start,
+  pending,
+}: {
+  setup: { choices: ModelOption[]; history: boolean };
+  start: (name?: string) => void;
+  pending: boolean;
+}) {
+  const [requested, setRequested] = useState<ModelOption>();
+  const cancel = () => setRequested(undefined);
+  useEffect(() => setRequested(undefined), [setup]);
+  return (
+    <View style={styles.confirm}>
+      <Text style={S.h2}>The selected model is unavailable</Text>
+      {setup.history && <Text style={S.body}>Your saved chat is unchanged.</Text>}
+      {setup.choices.map((item) =>
+        item.status === 'ready' ? (
+          <Button
+            key={item.name}
+            label={'Use ' + destination(item)}
+            disabled={pending}
+            onPress={() => setRequested(item)}
+          />
+        ) : (
+          <Text key={item.name} style={S.muted}>
+            {destination(item)} · {optionLabel(item)}
+          </Text>
+        ),
+      )}
+      <Text style={S.body}>
+        Check the model settings on your computer. Restart the server after changing your profile.
+      </Text>
+      <Button label="Try again" subtle busy={pending} onPress={() => start()} />
+      {requested && setup.choices.includes(requested) && !pending && (
+        <ChatDialog title="Switch model?" meta={destination(requested)} close={cancel}>
+          <View style={styles.confirm}>
+            <Text style={S.body}>
+              Retained messages, attachments, tool results and profile memory may be sent to
+              another provider.
+            </Text>
+            <Button
+              label="Switch model"
+              onPress={() => {
+                cancel();
+                start(requested.name);
+              }}
+            />
+            <Button label="Cancel" subtle onPress={cancel} />
+          </View>
+        </ChatDialog>
+      )}
+    </View>
+  );
+}
+
+type Menu = { kind: 'model' | 'effort' } | { kind: 'confirm'; name: string; target: string };
 
 type Props = {
   picker?: ModelPicker;
@@ -113,7 +175,7 @@ export function ModelControls({
           {menu.kind === 'confirm' ? (
             <View style={styles.confirm}>
               <Text style={S.body}>
-                Switching to <Text style={styles.name}>{menu.name}</Text> may send retained
+                Switching to <Text style={styles.name}>{menu.target}</Text> may send retained
                 messages, attachments, tool results and profile memory to another provider.
               </Text>
               <Button
@@ -128,25 +190,38 @@ export function ModelControls({
           ) : (
             (menu.kind === 'model' ? picker.names : picker.efforts).map((value) => {
               const active = value === (menu.kind === 'model' ? picker.name : picker.effort);
+              const choice =
+                menu.kind === 'model'
+                  ? picker.choices?.find((item) => item.name === value)
+                  : undefined;
+              const unavailable = !!choice && !active && choice.status !== 'ready';
               return (
                 <Pressable
                   key={value}
                   accessibilityRole="radio"
-                  accessibilityState={{ checked: active }}
+                  accessibilityState={{ checked: active, disabled: unavailable }}
+                  disabled={unavailable}
                   onPress={() => {
                     if (active) close();
-                    else if (menu.kind === 'model') setMenu({ kind: 'confirm', name: value });
+                    else if (menu.kind === 'model')
+                      setMenu({
+                        kind: 'confirm',
+                        name: value,
+                        target: choice ? destination(choice) : value,
+                      });
                     else {
                       close();
                       select({ kind: 'effort', level: value });
                     }
                   }}
-                  style={({ pressed }) => [
-                    styles.option,
-                    (pressed || active) && styles.pressed,
-                  ]}
+                  style={({ pressed }) => [styles.option, (pressed || active) && styles.pressed]}
                 >
-                  <Text style={[S.body, S.flex, active && styles.name]}>{value}</Text>
+                  <View style={S.flex}>
+                    <Text style={[S.body, active && styles.name, unavailable && styles.muted]}>
+                      {choice ? destination(choice) : value}
+                    </Text>
+                    {choice && <Text style={S.muted}>{optionLabel(choice)}</Text>}
+                  </View>
                   {active && <Check size={18} color={color.accent} />}
                 </Pressable>
               );

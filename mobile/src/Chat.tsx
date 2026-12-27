@@ -17,7 +17,7 @@ import { AttachmentTray } from './AttachmentTray';
 import { DeliveryLabel } from './DeliveryLabel';
 import { MessageRow } from './MessageRow';
 import { MarkdownReply } from './MarkdownReply';
-import { ModelControls } from './ModelControls';
+import { ModelControls, ModelSetup } from './ModelControls';
 import { StatusCard } from './StatusCard';
 import { runsOnSelection, serverLabel } from './protocol';
 import { type ChatSessionOptions, useChatSession } from './useChatSession';
@@ -95,7 +95,10 @@ function Conversation({
     ready,
     canAttach,
     canSubmit,
+    steering,
+    steer,
     idle,
+    startModel,
     selectModel,
     dismissModelError,
     hints,
@@ -144,6 +147,7 @@ function Conversation({
               : (
                   {
                     busy: 'Open elsewhere',
+                    setup: 'Set up a model',
                     connecting: title || openingTitle || 'Connecting…',
                     offline: 'Reconnecting…',
                   } as const
@@ -171,7 +175,9 @@ function Conversation({
         onLayout={followLatest}
         onContentSizeChange={followLatest}
       >
-        {state === 'busy' ? (
+        {state === 'setup' && chat.setup ? (
+          <ModelSetup setup={chat.setup} start={startModel} pending={chat.switching} />
+        ) : state === 'busy' ? (
           <>
             <Text style={S.h2}>This chat is in use</Text>
             <Text style={S.body}>
@@ -243,12 +249,7 @@ function Conversation({
             {state === 'connecting' &&
               !chat.rows.length &&
               (retryStartup ? (
-                <Button
-                  label="Retry connection"
-                  icon={RefreshCw}
-                  subtle
-                  onPress={retryStartup}
-                />
+                <Button label="Retry connection" icon={RefreshCw} subtle onPress={retryStartup} />
               ) : (
                 <ActivityIndicator color={color.accent} />
               ))}
@@ -284,16 +285,14 @@ function Conversation({
             },
           ]}
         >
-          <Text style={[S.body, { color: color.accent, fontWeight: '600' }]}>
-            {command.name}
-          </Text>
+          <Text style={[S.body, { color: color.accent, fontWeight: '600' }]}>{command.name}</Text>
           <Text numberOfLines={1} style={[S.muted, S.flex]}>
             {command.description}
           </Text>
           {runsOnSelection(command) && <Text style={S.muted}>Run ↵</Text>}
         </Pressable>
       ))}
-      {state !== 'busy' && !(uploading && chat.running) && (
+      {state !== 'busy' && state !== 'setup' && !(uploading && chat.running) && (
         <AttachmentTray
           attachments={attachments}
           uploading={uploading}
@@ -314,14 +313,22 @@ function Conversation({
           select={selectModel}
         />
       )}
-      {state !== 'busy' && (
+      {ready && steering && (
+        <Text accessibilityLiveRegion="polite" style={[S.muted, { paddingHorizontal: 22 }]}>
+          {steering.queued
+            ? 'Queued · Stop to return this instruction to your draft'
+            : 'Sending instruction…'}
+        </Text>
+      )}
+      {state !== 'busy' && state !== 'setup' && (
         <Composer
+          onSteer={steer}
           input={{
             autoFocus: focusDraft,
-            editable: !uploading,
+            editable: !uploading && !steering,
             onFocus: () => setShowSources(false),
             maxLength: 30000,
-            value: uploading && chat.running ? '' : draft,
+            value: steering?.text ?? (uploading && chat.running ? '' : draft),
             onChangeText: edit,
             submitBehavior: runOnEnter ? 'submit' : 'newline',
             onSubmitEditing: ({ nativeEvent }) => {

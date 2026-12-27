@@ -81,14 +81,21 @@ def main() -> None:
                     else:
                         refs = []
                     pending.extend(urljoin(path, ref) for ref in refs)
-                assert "/shared/markdown.js" in seen
+                assert {
+                    "/shared/markdown.js",
+                    "/shared/model-picker.js",
+                    "/shared/model-picker.css",
+                    "/shared/steering.js",
+                    "/shared/steering.css",
+                } <= seen
                 assert any(path.endswith(".woff2") for path in seen)
                 assert client.get("/api/sessions").status_code == 200
                 if app is apps[0]:
                     # Exercise the installed core's Final event and stored reply
                     # boundary, including the minimum supported release.
                     with client.websocket_connect("/ws") as ws:
-                        assert ws.receive_json()["type"] == "hello"
+                        hello = ws.receive_json()
+                        assert hello["type"] == "hello" and hello["can_steer"] is True
                         ws.send_json({"type": "user", "text": "hello"})
                         while (frame := ws.receive_json())["type"] != "final":
                             assert frame["type"] not in ("error", "turn_end"), frame

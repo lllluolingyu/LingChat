@@ -6,6 +6,7 @@ import { ApiError, request } from './api';
 import type { AppActivity } from './activity';
 import type { ChatSocket } from './encrypted';
 import { modelRequest, type ModelChange } from './models';
+import { canSteer } from './steering';
 import { connection, disconnect } from './connection';
 import { agendaMutation } from './content';
 import type { ChatCache } from './chat-cache';
@@ -44,7 +45,7 @@ export type ChatSessionOptions = {
   verified: boolean;
   noteSession: (id: string, title?: string) => void;
 };
-type Status = 'connecting' | 'online' | 'offline' | 'busy';
+type Status = 'connecting' | 'online' | 'offline' | 'busy' | 'setup';
 type NativeSocket = new (
   url: string,
   protocols: string[],
@@ -94,6 +95,7 @@ export function useChatSession(
   const [forking, setForking] = useState(false);
   const [canForkBusy, setCanForkBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [steering, setSteering] = useState(() => cache.steering.get(session));
   const pendingUpload = useRef<string | null>(null);
   const { files, picking } = attachments;
   const composer = useRef({ attachments, draft });
@@ -191,12 +193,18 @@ export function useChatSession(
           return;
         }
         if (agendaMutation(f)) agendaChanged();
-        if (f.type === 'hello' && f.session) {
+        if ((f.type === 'hello' || f.type === 'model_setup') && f.session) {
           clearTimeout(timer);
           if (f.profile_id !== profileId) {
             stopped = true;
             ws.close();
             profileChanged();
+            return;
+          }
+          if (f.type === 'model_setup') {
+            pendingModel.current = null;
+            setState('setup');
+            dispatch(f);
             return;
           }
           try {
@@ -218,6 +226,8 @@ export function useChatSession(
           setTitle(f.title || 'New chat');
           setState('online');
           sending.current = !!f.running;
+        } else if (f.type === 'steer_started' || f.type === 'monitor') {
+          sending.current = true;
         } else if (f.type === 'model_state') {
           if (pendingModel.current !== ws) return;
           pendingModel.current = null;
@@ -235,6 +245,14 @@ export function useChatSession(
         } else if (f.type === 'home_inbox') {
           syncInbox(true);
           return;
+        }
+        if (current.current) {
+          const update = cache.steering.receive(current.current, f, composer.current.draft);
+          if (update) {
+            setSteering(update.pending);
+            if (update.draft !== undefined) edit(update.draft);
+            setNotice(update.notice ?? '');
+          }
         }
         dispatch(f);
       };
@@ -325,21 +343,63 @@ export function useChatSession(
   }, [chat.switching]);
   const ready = state === 'online';
   useEffect(() => {
+    if (!ready || !steering || steering.queued) return;
+    // A missing queue receipt calls for a fresh snapshot, never a resend.
+    const ws = socket.current;
+    const timer = setTimeout(() => {
+      if (ws && ws === socket.current) ws.close();
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [ready, steering]);
+  useEffect(() => {
     if (ready) cache.display(current.current, chat.rows);
   }, [cache, ready, chat.rows]);
-  const free = !uploading && !picking && !forking && !chat.switching;
+  const free = !uploading && !picking && !forking && !chat.switching && !steering;
+  const steerable = ready && free && !files.length && canSteer(chat, draft);
   const canAttach = free && files.length < maxFiles;
   const canSubmit = ready && free && (!!draft.trim() || !!files.length);
   const idle = ready && free && !chat.running && !chat.approvals.length;
   const hints = idle && !files.length ? commandHints(commands, draft) : [];
-  function send(data: object) {
-    if (!ready || socket.current?.readyState !== WebSocket.OPEN) return false;
+  function send(data: object, setup = false) {
+    if (
+      (!ready && !(setup && state === 'setup')) ||
+      socket.current?.readyState !== WebSocket.OPEN
+    )
+      return false;
     try {
       if (socket.current.sendFrame) socket.current.sendFrame(data);
       else socket.current.send(JSON.stringify(data));
       return true;
     } catch {
       return false;
+    }
+  }
+  function steer() {
+    const id = current.current;
+    if (!id || !steerable || cache.steering.get(id) || !sending.current) return;
+    const item = { client_id: randomUUID(), text: draft };
+    if (!send({ type: 'steer', turn_id: chat.turnId, ...item })) {
+      setNotice('Could not send the instruction. Check the connection and try again.');
+      return;
+    }
+    setNotice('');
+    setSteering(cache.steering.submit(id, item));
+  }
+  function startModel(name?: string) {
+    const ws = socket.current;
+    if (!ws || state !== 'setup' || pendingModel.current || !chat.setup) return;
+    if (name && !chat.setup.choices.some((item) => item.name === name && item.status === 'ready'))
+      return;
+    pendingModel.current = ws;
+    dispatch({ type: 'model_pending' });
+    if (
+      !send(
+        name ? { type: 'select_model', name, confirm_history: true } : { type: 'retry_setup' },
+        true,
+      )
+    ) {
+      pendingModel.current = null;
+      retry();
     }
   }
   function selectModel(change: ModelChange) {
@@ -380,8 +440,7 @@ export function useChatSession(
   }
   async function submit(text: string) {
     const ws = socket.current;
-    if (!canSubmit || !ws || !current.current || sending.current || pendingModel.current)
-      return;
+    if (!canSubmit || !ws || !current.current || sending.current || pendingModel.current) return;
     const client_id = randomUUID();
     if (!files.length) {
       if (!text || !send({ type: 'user', text, client_id })) {
@@ -415,9 +474,7 @@ export function useChatSession(
       setUploading(false);
       onError(
         'Could not send',
-        error instanceof AttachmentError
-          ? error.message
-          : 'Check the connection and try again.',
+        error instanceof AttachmentError ? error.message : 'Check the connection and try again.',
       );
     }
   }
@@ -472,7 +529,10 @@ export function useChatSession(
     ready,
     canAttach,
     canSubmit,
+    steering,
+    steer: steerable ? steer : undefined,
     idle,
+    startModel,
     selectModel,
     dismissModelError: () => dispatch({ type: 'dismiss_model_error' }),
     hints,

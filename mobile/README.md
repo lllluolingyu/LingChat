@@ -24,6 +24,13 @@ the prompt before tapping **Switch model**. A new provider may receive
 retained messages, attachments, tool results and profile memory. **Cancel**
 keeps the current model.
 
+If the selected model is unavailable, Home shows which choices are
+configured, which need a key and which need ChatGPT sign-in. Choose a
+configured model and confirm, or sign in on the computer and tap
+**Try again**. After a change to `.env` or YAML, restart the server.
+The phone never needs a provider key. A configured model can still be
+unreachable or unavailable to your account.
+
 Tap the **effort** next to the model to change the reasoning level. It appears
 only when the active model offers multiple levels. For example, Daily's
 `openai-siwc` option offers `low`, `medium`, `high` and `xhigh`, starting
@@ -39,6 +46,20 @@ If the controls are missing, check that the profile allows a choice and
 both the host and app are up to date. Restart LingChat with the same profile
 and mobile address, then reload the app from Metro or install an updated
 standalone build. Existing chats and current device grants need no migration.
+
+### Steer a reply
+
+While Home is working, type a text instruction and tap **Steer** beside
+**Stop**. The current tool can finish before the new instruction starts.
+The agent keeps completed tool results and drops an unfinished reply.
+While the instruction is queued, **Stop** puts it back in your draft.
+After a disconnect, the app checks the running session for the queue or
+receipt. Check the conversation before resending an unconfirmed draft.
+
+One instruction can wait at a time. Answer any approval first. To send
+attachments, use a session command or switch models, wait for the turn
+to finish. If **Steer** does not appear with a text draft, check that
+the computer and app both have the current version.
 
 ### Attachments and history
 

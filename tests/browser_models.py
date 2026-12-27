@@ -57,6 +57,44 @@ async def check_models(page: Page, hello: dict[str, Any]) -> None:
         "data => __emit(data)", dict(hello, picker=picker, running=True)
     )
     assert await model.is_disabled()
+    choices = [
+        {"name": "quick", "backend": "openai", "status": "ready"},
+        {"name": "slow", "backend": "codex", "status": "sign_in"},
+    ]
+    await page.evaluate(
+        "data => __emit(data)", dict(hello, picker=dict(picker, choices=choices))
+    )
+    assert await model.locator("option").last.is_disabled()
+    setup = {
+        "type": "model_setup",
+        "session": hello["session"],
+        "choices": choices,
+        "hint": "Set EXAMPLE_API_KEY",
+        "has_history": True,
+    }
+    await page.evaluate("data => __emit(data)", setup)
+    panel = page.locator("#model-setup")
+    assert await panel.is_visible() and not await model.is_visible()
+    assert "EXAMPLE_API_KEY" in await panel.inner_text()
+    assert await panel.locator("button").nth(1).is_disabled()
+    before = await page.evaluate("__sent.length")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    await panel.locator("button").first.click()
+    assert await page.evaluate("__sent.length") == before
+    await panel.locator(".retry-setup").click()
+    assert await page.evaluate("__sent.at(-1)") == {"type": "retry_setup"}
+    assert await panel.locator(".retry-setup").is_disabled()
+    await page.evaluate("data => __emit(data)", setup)
+    page.once("dialog", lambda dialog: dialog.accept())
+    await panel.locator("button").first.click()
+    assert await page.evaluate("__sent.at(-1)") == {
+        "type": "select_model",
+        "name": "quick",
+        "confirm_history": True,
+    }
+    await page.evaluate("data => __emit(data)", hello)
+    assert not await panel.is_visible()
+    assert await draft.input_value() == "keep this draft"
     await draft.fill("")
     await page.evaluate("data => { __sent.length = 0; __emit(data); }", hello)
     assert not await model.is_visible()

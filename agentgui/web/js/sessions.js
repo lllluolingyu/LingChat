@@ -357,7 +357,10 @@ function renderHistory(turns) {
           break;
         }
         case "error": flush(); addNote("error", frame.message); break;
-        case "cancelled": flush(); addNote("system", frame.reason || t("note.stopped")); break;
+        case "cancelled":
+          flush();
+          addNote("system", frame.steered ? t("note.steered") : frame.reason || t("note.stopped"));
+          break;
         case "plugin_notice": flush(); addPluginNote(frame); break;
         case "notice":
           if (frame.discarded_chars) text = "";

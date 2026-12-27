@@ -244,6 +244,7 @@ const STRINGS = {
     zh: "{reason}；正在重试（{attempt}/{max}）",
   },
   "note.stopped": { en: "Stopped by user", zh: "已被用户停止" },
+  "note.steered": { en: "Steered · completed work kept", zh: "已按新指令调整，已完成的工作保留" },
   "plugin.before_tool.denied": { en: "denied a tool call", zh: "拒绝了工具调用" },
   "plugin.before_tool.asked": { en: "asked for approval", zh: "请求确认" },
   "plugin.after_tool.modified": { en: "adjusted a tool result", zh: "调整了工具结果" },

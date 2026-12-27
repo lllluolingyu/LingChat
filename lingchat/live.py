@@ -7,11 +7,13 @@ import re
 from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Any
+from uuid import uuid4
 
 from fastapi import WebSocket, WebSocketDisconnect
 from lingcore.background import BackgroundInbox, BackgroundInput
 
 from lingchat.mobile_stream import mobile_hello
+from lingchat.steering import Instruction, Steering
 
 
 async def pump_background(
@@ -41,10 +43,27 @@ class LiveChannel:
         self.lock = asyncio.Lock()
         self.history: dict[str, Any] | None = None
         self.command: str | None = None
+        self.turn_id: str | None = None
+        self.steering = Steering(self)
         self.frames: list[dict[str, Any]] = []
         # Session-local and independent of the transcript. Commands such as
         # /compact have no stored user message. Never retain the request body.
         self._accepted: deque[str] = deque(maxlen=32)
+
+    def accepted(self, ident: str) -> bool:
+        return ident in self._accepted
+
+    async def steered(self, item: Instruction) -> None:
+        """The staged user row replaces the discarded, incomplete stream."""
+        self.turn_id = item.client_id
+        self._accepted.append(item.client_id)
+        await self.send(
+            {
+                "type": "steer_started",
+                "client_id": item.client_id,
+                "history": self.history,
+            }
+        )
 
     async def new_input(self, msg: dict[str, Any], *, busy: bool) -> bool:
         """A duplicate is already accepted. Reject other inputs before parsing
@@ -78,6 +97,8 @@ class LiveChannel:
             return
         if accepted and ident not in self._accepted:
             self._accepted.append(ident)
+            if self.history is not None and not self.command:
+                self.turn_id = ident
         await self.send(
             {
                 "type": "delivery",
@@ -89,6 +110,7 @@ class LiveChannel:
     def begin(self, history: dict[str, Any], *, command: str | None = None) -> None:
         self.history = history
         self.command = command
+        self.turn_id = None if command else uuid4().hex
         self.frames = []
 
     def detach(self, ws: WebSocket) -> None:
@@ -130,6 +152,12 @@ class LiveChannel:
             await self._send(
                 {
                     **hello(),
+                    "turn_id": self.turn_id,
+                    **(
+                        {"queued_steer": self.steering.queued.wire()}
+                        if self.steering.queued
+                        else {}
+                    ),
                     **({"active_command": self.command} if self.command else {}),
                     **(
                         {"last_client_id": self._accepted[-1]} if self._accepted else {}
@@ -155,6 +183,8 @@ class LiveChannel:
         end_turn: bool = False,
     ) -> None:
         async with self.lock:
+            if wire["type"] in {"monitor", "edit_accepted"} and self.turn_id:
+                wire = {**wire, "turn_id": self.turn_id}
             if record is not None:
                 record(wire)
             if replay and self.history is not None:
@@ -176,6 +206,7 @@ class LiveChannel:
                 if self._accepted:
                     wire = {**wire, "last_client_id": self._accepted[-1]}
                 self.history = None
+                self.turn_id = None
                 self.command = None
                 self.frames = []
             await self._send(wire)

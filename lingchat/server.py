@@ -49,13 +49,14 @@ from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from lingcore.config import AgentProfile
-from lingcore.errors import SessionBusyError, SessionError
+from lingcore.errors import ConfigError, SessionBusyError, SessionError
 from lingcore.sessions import is_session_id, new_session_id, open_store
 from pydantic import BaseModel, Field, StrictInt
 
 from lingchat._web import install_browser_assets
 from lingchat.devices import Devices
 from lingchat.home import InboxAction, inbox
+from lingchat.model_selection import choose_start
 from lingchat.protocol import _content_disposition, _replay_events, _stored_to_display
 from lingchat.protocol import _event_to_msg as _event_to_msg
 from lingchat.session import LLMFactory, WebSession
@@ -134,8 +135,6 @@ def create_app(
             profile.tool_options["_home_workspace"] = str(home_profile.workspace_path())
         profile.workspace = workspace
     if host_home and getattr(home_profile, "home", None) is None:
-        from lingcore.errors import ConfigError
-
         raise ConfigError("--home requires a home-enabled profile")
     base_dir = Path.cwd()
 
@@ -299,14 +298,24 @@ def create_app(
             return
         try:
             if web_session is None:
-                web_session = WebSession(
-                    ws,
-                    profile,
-                    base_dir,
-                    llm_factory=llm_factory,
-                    store=store,
-                    session_id=sid,
-                )
+                attached[sid] = None
+                model = None
+                while web_session is None:
+                    try:
+                        web_session = WebSession(
+                            ws,
+                            profile,
+                            base_dir,
+                            llm_factory=llm_factory,
+                            store=store,
+                            session_id=sid,
+                            start_model=model,
+                        )
+                    except ConfigError as exc:
+                        model = await choose_start(ws, sid, profile, exc)
+                        if shutting_down:
+                            await ws.close(code=1012)
+                            return
                 attached[sid] = web_session
             web_session.channel.viewer = ws
             await web_session.serve(ws, inbox_profile=profile if require_auth else None)
@@ -320,6 +329,8 @@ def create_app(
         finally:
             if web_session is not None:
                 web_session.channel.detach(ws)
+            else:
+                attached.pop(sid, None)
 
     @app.get("/api/sessions", dependencies=[Depends(_require_token)])
     async def desktop_sessions() -> dict[str, Any]:

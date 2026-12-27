@@ -12,6 +12,8 @@ from typing import Any, cast
 from fastapi import WebSocket
 from lingcore.background import BackgroundInput
 from lingcore.config import AgentProfile
+from lingcore.errors import ConfigError
+from lingcore.events import AgentEvent
 from lingcore.media_types import (
     FILE_MAX_BYTES,
     IMAGE_MAX_BYTES,
@@ -22,10 +24,12 @@ from lingcore.media_types import (
 from lingchat.editing import EditRejected
 from lingchat.home import watch_inbox
 from lingchat.live import LiveChannel, pump_background
-from lingchat.model_selection import picker, select_model
+from lingchat.model_selection import choose_start, picker, select_model
+from lingchat.steering import Instruction
 
 from .attachments import display_turns, validate_attachments
 from .backends.base import AgentBackend, NativeEventBackend, UserTurn
+from .backends.lingcore_backend import LingCoreBackend, event_frame
 from .protocol import (
     STATUS_FRAMES,
     ApprovalRequest,
@@ -83,6 +87,7 @@ class ChatConnection:
     def busy(self) -> bool:
         return (
             self.forking
+            or self.channel.steering.queued is not None
             or self.selecting
             or self.stopping
             or self.native_responding
@@ -140,7 +145,7 @@ class ChatConnection:
         self.flushed_at = time.monotonic()
 
     async def approve(self, request: ApprovalRequest) -> Decision:
-        if self.closed or self.stopping:
+        if self.closed or self.stopping or self.channel.steering.queued:
             return "deny"
         future: asyncio.Future[Decision] = asyncio.get_running_loop().create_future()
         self.pending[request.id] = future
@@ -250,15 +255,17 @@ class ChatConnection:
                 self.native_responding = False
             self.mark_idle()
 
-    def hello(self, *, home_inbox: bool) -> dict[str, Any]:
+    def hello(
+        self, *, home_inbox: bool, models: dict[str, Any] | None
+    ) -> dict[str, Any]:
         return frame(
             "hello",
+            can_steer=isinstance(self.backend, LingCoreBackend)
+            and callable(getattr(self.backend.agent, "request_steer", None)),
             session=self.session.id,
             backend=self.session.backend,
             model=self.session.model_label,
-            picker=picker(getattr(self.backend, "agent", None))
-            if self.session.backend == "lingcore"
-            else None,
+            picker=models,
             native_model=self.session.native_model,
             workspace=self.session.workspace,
             autonomy=self.session.autonomy,
@@ -280,7 +287,7 @@ class ChatConnection:
         self.flush()
         return {"turns": display_turns(self.store.turns(self.session.id))}
 
-    async def finish(self) -> None:
+    async def finish(self, *, handoff: bool = False) -> None:
         self.deny_pending()
         # Recorded before reconcile, so a backend that rebuilds its turns from
         # native history keeps it; sent after, so a dead socket cannot skip that.
@@ -292,7 +299,8 @@ class ChatConnection:
         self.backend.reconcile(self.transient)
         if timing:
             await self.send(timing)
-        await self.send(frame("turn_end"))
+        if not handoff:
+            await self.send(frame("turn_end"))
         self.seq = None
         self.transient = []
 
@@ -316,10 +324,13 @@ class ChatConnection:
                         edit_history = None
                     if outgoing.type in {"final", "error", "cancelled"}:
                         self.terminal = True
+                    if outgoing.type == "error":
+                        self.channel.steering.failed()
                     await self.send(outgoing, transcript=True)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            self.channel.steering.failed()
             if edit_history is not None:
                 # No turn began. Neither a rejection nor a fabricated timing
                 # frame belongs on the original user row or reconnect snapshot.
@@ -330,10 +341,27 @@ class ChatConnection:
                 await self.send(frame("error", message=str(exc)), transcript=True)
         finally:
             self._live_edit = None
-            if not self.stopping and edit_history is None:
+            if (
+                not self.stopping
+                and edit_history is None
+                and not self.channel.steering.queued
+            ):
                 await self.finish()
 
+    async def _settle_steer(self, events: list[AgentEvent]) -> None:
+        for event in events:
+            await self.send(event_frame(event), transcript=True)
+        await self.finish(handoff=True)
+
+    async def _follow_up(self, item: Instruction) -> None:
+        if self.closed or self.busy:
+            raise RuntimeError("Could not start the queued turn")
+        await self.input({"type": "user", **item.wire()}, follow_up=item)
+
     async def stop(self) -> None:
+        if isinstance(self.backend, LingCoreBackend) and self.backend.agent is not None:
+            if await self.channel.steering.stop(self.backend.agent):
+                return
         if self.native:
             if not self.native_responding and not self.native.busy:
                 if not self.closed:
@@ -379,8 +407,33 @@ class ChatConnection:
             self.stopping = False
             self.mark_idle()
 
-    async def input(self, msg: dict[str, Any], *, background: bool = False) -> None:
+    async def input(
+        self,
+        msg: dict[str, Any],
+        *,
+        background: bool = False,
+        follow_up: Instruction | None = None,
+    ) -> None:
         kind = msg.get("type")
+        if kind == "steer":
+            agent = (
+                self.backend.agent
+                if isinstance(self.backend, LingCoreBackend)
+                else None
+            )
+            await self.channel.steering.request(
+                msg,
+                agent=agent,
+                driver=self.turn_task,
+                blocked=self.closed
+                or self.stopping
+                or self.terminal
+                or bool(self.pending),
+                settle=self._settle_steer,
+                launch=self._follow_up,
+                idle=self.idle,
+            )
+            return
         if kind == "approval_response":
             ident = msg.get("id")
             pending = self.pending.get(ident) if isinstance(ident, str) else None
@@ -530,8 +583,13 @@ class ChatConnection:
                 )
             )
             self.turn_task.add_done_callback(self.mark_idle)
-            await self.channel.receipt(msg, accepted=True)
+            if follow_up:
+                await self.channel.steered(follow_up)
+            else:
+                await self.channel.receipt(msg, accepted=True)
         except (ValueError, TypeError) as exc:
+            if follow_up:
+                raise
             await self.channel.receipt(msg, accepted=False)
             await self.send(
                 frame("edit_rejected" if kind == "edit" else "error", message=str(exc))
@@ -542,12 +600,29 @@ class ChatConnection:
     async def serve(
         self, ws: WebSocket, *, inbox_profile: AgentProfile | None = None
     ) -> None:
-        if not self.started:
-            await self.start()
+        while not self.started:
+            try:
+                await self.start()
+            except ConfigError as exc:
+                if (
+                    not isinstance(self.backend, LingCoreBackend)
+                    or self.backend.agent is not None
+                    or not hasattr(self.backend, "profile")
+                ):
+                    raise
+                self.backend.start_model = await choose_start(
+                    ws, self.session.id, self.backend.profile, exc
+                )
+        models = (
+            await picker(getattr(self.backend, "agent", None))
+            if self.session.backend == "lingcore"
+            else None
+        )
         await self.channel.attach(
             ws,
             lambda: self.hello(
-                home_inbox=getattr(inbox_profile, "home", None) is not None
+                home_inbox=getattr(inbox_profile, "home", None) is not None,
+                models=models,
             ),
             self.history,
             lambda: [

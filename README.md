@@ -71,6 +71,13 @@ uv run lingcore doctor -p ../profiles/daily
 uv run lingchat -p ../profiles/daily
 ```
 
+With current checkouts of LingCore and LingChat, run
+`uv run lingcore doctor -p ../profiles/daily --all-models` to check
+every alias. Plain `doctor` checks the starting model. The extra checks
+may fail for optional providers you haven't configured. Neither command
+contacts a model provider. Released LingCore v0.8.1 supports the original
+picker. Update LingCore alongside LingChat for readiness and setup screens.
+
 The current [LingCore templates](https://github.com/lllluolingyu/LingCore/blob/main/docs/model-selection.md#choose-a-starting-model)
 also include Coding, Frontend, Teaching and Emotional support. Each of
 these starts with `gpt` and offers `deepseek`. Team runs as a separate
@@ -191,6 +198,14 @@ the next request can send retained messages, tool results, attachments and
 profile memory to another provider. Each saved chat remembers its model
 and the last effort used for each model. A separate chat starts with
 `llm.select`.
+
+**If a chat opens on Set up a model**, review the listed choices. For
+example, Daily's `openai` alias normally points to `deepseek-flash`.
+Check the model ID before confirming. A configured choice has passed local
+checks. The service can still deny a request or be offline. To keep the
+original choice, sign in on the computer and click **Try again**. Restart
+the server after editing `.env` or YAML. Set up credentials only on the
+computer. Cancelling the switch leaves saved history and settings intact.
 
 The AgentGUI catalog points to a profile. Its `config.yaml` supplies the
 choices for the conversation. A custom profile can offer the two bundled
@@ -400,9 +415,28 @@ permits. Compaction and skill-transition notes are replayed into the browser at
 their original message positions. A session already open in another tab is
 refused with `session_busy`.
 
-While a response is running, **Stop** cancels the model/tool task, removes its
-partial assistant/tool transcript, and keeps the submitted user message. A
-second submission is rejected instead of queued. Hover a stored user message
+### Steer a running response
+
+In LingChat or an AgentGUI conversation using LingCore, type a new instruction
+while the agent works. Click **Steer** or press **Enter**. For example,
+ask it to “Use the test result and summarize the failure in two sentences.”
+During generation, the incomplete reply is discarded. A tool already running
+can finish first. The next turn sees completed calls and results together.
+You can [steer from a paired phone](mobile/README.md#steer-a-reply) too.
+
+Only one text instruction can wait at a time. It stays visible until the
+follow-up starts. **Stop** while it's queued returns it to your draft.
+Reconnecting to the same running session restores the queue without
+resending the text. The queue lives in memory and ends with the server.
+Resolve approval prompts separately. Wait until the agent is idle to send
+files, run `/status` or `/compact`, or switch models. A second ordinary
+submission is still rejected while busy. Native AgentGUI backends keep
+their own Stop behavior.
+
+### Stop, edit or fork
+
+**Stop** cancels a running LingCore turn, removes its partial assistant/tool
+transcript and keeps the submitted user message. Hover a stored user message
 and choose **Edit** to regenerate from that point with the original attachments.
 If the agent cannot reopen the conversation, the saved messages stay intact
 and the editor keeps your draft for retry. Once the server accepts the edit,
@@ -542,8 +576,20 @@ Confirm frames carry the shell `runner` and, only for an eligible in-flight
 `run_shell` call, an `allowlist_pattern`. The server recomputes that pattern
 from its stored command and ignores any client-supplied pattern.
 
+If model setup blocks startup, the server sends `model_setup` before
+`hello` and keeps the socket open. The frame contains `session`, `choices`
+and `has_history`. Desktop viewers receive a local hint and phones receive
+`profile_id`. Check the paired profile before showing any controls. Send
+`{type:"retry_setup"}` to check again, or after confirmation send
+`{type:"select_model", name, confirm_history:true}` for a ready alias.
+Wait for `hello` before sending messages. An invalid choice returns another
+setup frame and leaves the chat unchanged.
+
 A LingCore `hello.picker` advertises the allowed aliases, active alias,
-model, backend and selectable efforts. Send
+model, backend and selectable efforts. When present, `choices` lists
+`name`, `backend`, optional display `model` and `status` for each alias.
+Only `ready` options can be selected. The other statuses are `missing_key`,
+`sign_in`, `invalid` and, during recovery, `changed`. Send
 `{type:"select_model", name, effort?, confirm_history?}` as an idle control.
 Changing aliases requires `confirm_history: true` after user confirmation.
 Both servers reply with `{type:"model_state", picker, error}`. Apply the
@@ -564,6 +610,22 @@ accepted submission with an ID. When the session remembers multiple IDs,
 earlier receipt. Match the pending ID before treating either frame as a
 receipt. `hello.active_command` identifies a running session command such
 as `/compact` that has no saved transcript row.
+
+When `hello.can_steer` is true, send
+`{type:"steer", turn_id, client_id, text}` with a fresh ID and up to
+30,000 characters. Use the accepted submission's ID as the current
+`turn_id`. A running `hello`, `monitor` or `edit_accepted` also supplies
+a turn ID. A steering request never approves a tool or carries files.
+
+- `steer_queued` and reconnect's `hello.queued_steer` carry the waiting
+  `client_id` and `text`. Keep the draft until it starts.
+- `steer_started` gives the new `client_id` and the replacement history.
+  Use that ID for the next turn. A `cancelled` frame with `steered:true`
+  can precede this snapshot. The server sends one `turn_end` after the
+  follow-up finishes.
+- `steer_returned` restores the instruction after Stop or failed admission.
+  Keep the draft on `steer_rejected`. A repeated ID receives its queue
+  state or `steer_received` if already admitted. Never resend on reconnect.
 
 Server → client: `hello` (incl. `session`, `title`, `event_cursor`), `session_busy`,
 `delivery`, `turn_busy`, `text`, `tool_call`, `tool_result`, `skill`, `compact`,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ChatCache } from '../src/chat-cache.ts';
-import { modelRequest, readPicker } from '../src/models.ts';
+import { destination, modelRequest, readPicker } from '../src/models.ts';
 import { empty, reduce } from '../src/protocol.ts';
 
 const quick = {
@@ -168,4 +168,37 @@ test('disconnect clears pending consent and cursor resume takes the host selecti
   const other = reduce(synced, { ...hello, session: 'second', picker: quick });
   assert.deepEqual(other.picker, quick);
   assert.equal(other.rows.length, 1);
+});
+
+test('setup only accepts display-safe choices, and a new hello leaves setup', () => {
+  const choices = [
+    {
+      name: 'quick',
+      backend: 'openai',
+      model: 'fast-chat',
+      status: 'missing_key',
+      token: 'discard',
+    },
+    { name: 'review', backend: 'openai-siwc', status: 'ready' },
+  ];
+  const setup = reduce(empty, { type: 'model_setup', choices, has_history: true });
+  assert.equal(setup.setup.history, true);
+  assert.equal(setup.setup.choices[0].status, 'missing_key');
+  assert.equal(destination(setup.setup.choices[0]), 'quick · fast-chat · openai');
+  const path = reduce(empty, {
+    type: 'model_setup',
+    choices: [{ ...choices[0], model: '/private/path' }],
+  });
+  assert.equal(path.setup.choices[0].model, undefined);
+  assert.ok(!JSON.stringify(setup).includes('discard'));
+  assert.equal(reduce(setup, hello).setup, undefined);
+  assert.deepEqual(reduce(empty, { type: 'model_setup', choices: [null] }).setup.choices, []);
+  const valid = readPicker({ ...review, choices });
+  assert.equal(modelRequest(valid, { kind: 'model', name: 'quick', confirmed: true }), undefined);
+  assert.equal(readPicker({ ...review, choices: choices.slice(1) }), undefined);
+  assert.equal(readPicker({ ...review, choices: [choices[0], choices[0]] }), undefined);
+  assert.equal(
+    readPicker({ ...review, choices: [{ ...choices[0], status: 'toString' }, choices[1]] }),
+    undefined,
+  );
 });

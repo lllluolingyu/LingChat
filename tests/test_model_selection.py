@@ -171,6 +171,9 @@ async def test_psycho_memory_moves_between_open_web_frontends_only_on_approval(
             super().__init__(turns)
             clients.append(self)
 
+    monkeypatch.setattr(
+        "lingcore._siwc_readiness.account_problem", lambda *_, **__: None
+    )
     monkeypatch.setattr("lingcore.llm_responses.SIWCResponsesLLMClient", SupportClient)
     entry = ModelEntry("support", "Support", "lingcore", options={"profile": str(root)})
     gui = create_gui(

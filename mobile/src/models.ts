@@ -1,6 +1,7 @@
 // Only display data from the current viewer belongs on a phone. Credentials,
 // endpoints and the full catalog stay with LingCore on the computer.
 export type ModelPicker = {
+  choices?: ModelOption[];
   names: string[];
   name: string;
   model: string;
@@ -8,6 +9,53 @@ export type ModelPicker = {
   efforts: string[];
   effort: string | null;
 };
+
+const statusLabels = {
+  ready: 'Configured',
+  missing_key: 'API key needed',
+  sign_in: 'Sign in to ChatGPT',
+  invalid: 'Check configuration',
+  changed: 'Saved model changed',
+};
+export type ModelOption = {
+  name: string;
+  model?: string;
+  backend: string | null;
+  status: keyof typeof statusLabels;
+};
+
+export function destination(option: ModelOption) {
+  return [...new Set([option.name, option.model, option.backend].filter(Boolean))].join(' · ');
+}
+
+export function optionLabel(option: ModelOption) {
+  return statusLabels[option.status];
+}
+
+// Project only display data, including on the setup screen before a hello.
+export function readChoices(value: unknown): ModelOption[] {
+  if (!Array.isArray(value)) return [];
+  const result: ModelOption[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') return [];
+    const { name, backend, model, status } = item;
+    if (
+      !options([name]) ||
+      (backend !== null && !options([backend])) ||
+      typeof status !== 'string' ||
+      !Object.hasOwn(statusLabels, status)
+    )
+      return [];
+    const safe = typeof model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(model);
+    result.push({
+      name,
+      backend,
+      status: status as ModelOption['status'],
+      ...(safe ? { model } : {}),
+    });
+  }
+  return options(result.map((o) => o.name)) ? result : [];
+}
 
 function options(value: unknown): value is string[] {
   return (
@@ -21,7 +69,7 @@ function options(value: unknown): value is string[] {
 
 export function readPicker(value: unknown): ModelPicker | undefined {
   if (!value || typeof value !== 'object') return;
-  const { names, name, model, backend, efforts, effort } = value as Partial<ModelPicker>;
+  const { names, name, model, backend, efforts, effort, choices } = value as Partial<ModelPicker>;
   if (
     !options(names) ||
     typeof name !== 'string' ||
@@ -38,7 +86,13 @@ export function readPicker(value: unknown): ModelPicker | undefined {
     (names.length < 2 && efforts.length < 2)
   )
     return;
-  return { names, name, model, backend, efforts, effort };
+  const result: ModelPicker = { names, name, model, backend, efforts, effort };
+  if (choices !== undefined) {
+    const items = readChoices(choices);
+    if (items.length !== names.length || items.some((item, i) => item.name !== names[i])) return;
+    result.choices = items;
+  }
+  return result;
 }
 
 export type ModelChange =
@@ -51,6 +105,8 @@ export function modelRequest(picker: ModelPicker, change: ModelChange) {
     if (
       change.confirmed !== true ||
       change.name === picker.name ||
+      (picker.choices &&
+        !picker.choices.some((c) => c.name === change.name && c.status === 'ready')) ||
       !picker.names.includes(change.name)
     )
       return;

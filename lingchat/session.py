@@ -36,15 +36,16 @@ from lingcore.tools.builtin.shell import allowlist_pattern_for
 
 from lingchat.editing import EditRejected, close_replaced_agent, rebuild_for_edit
 from lingchat.home import watch_inbox
+from lingchat.inputs import accept_user
 from lingchat.live import LiveChannel, pump_background
-from lingchat.model_selection import picker, select_model
+from lingchat.model_selection import picker, select_model, start_options
 from lingchat.protocol import (
     _attachment_payloads,
     _event_to_msg,
     _replay_events,
     _stored_to_display,
-    _validate_attachments,
 )
+from lingchat.steering import Instruction
 
 # An optional zero-arg factory returning an LLMClient-shaped object. When given,
 # each session uses it instead of building a real client — the seam tests use to
@@ -93,6 +94,7 @@ class WebSession:
         llm_factory: LLMFactory | None = None,
         store: SessionStore | None = None,
         session_id: str | None = None,
+        start_model: str | None = None,
     ) -> None:
         self.channel = LiveChannel(ws)
         self._closed = False
@@ -104,7 +106,7 @@ class WebSession:
         self._tool_options.setdefault("run_shell", {})
         self._store = store
         self._session_id = session_id
-        self.agent = self._build_agent()
+        self.agent = self._build_agent(start_model=start_model)
         # One future per in-flight confirmation, keyed by a generated id, so two
         # simultaneous tool calls (parallel_tools) each get their own round-trip
         # and an approval is never misrouted to the wrong command.
@@ -125,7 +127,7 @@ class WebSession:
         self._idle.set()
         self._background_task: asyncio.Task[None] | None = None
 
-    def _build_agent(self, *, llm: Any = None) -> Agent:
+    def _build_agent(self, *, llm: Any = None, start_model: str | None = None) -> Agent:
         client = llm
         if client is None and self._llm_factory is not None:
             client = self._llm_factory()
@@ -137,6 +139,7 @@ class WebSession:
             llm=client,
             session_store=self._store,
             session_id=self._session_id,
+            **start_options(start_model),
         )
         agent.background.enabled = True
         agent.tool_ctx.supports_async_confirm = True
@@ -153,7 +156,7 @@ class WebSession:
         Each call gets a unique id echoed back in the ``confirm_response`` so
         concurrent confirmations don't clobber one another's future.
         """
-        if self._closed:
+        if self._closed or self._stopping or self.channel.steering.queued:
             return False
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[bool] = loop.create_future()
@@ -277,11 +280,22 @@ class WebSession:
         if self._turn_task is task:
             self._turn_task = None
             self._turn_terminal = False
-            if not self._stopping:
+            if not self._stopping and self.channel.steering.queued is None:
                 self._idle.set()
+
+    async def _settle_steer(self, events: list[AgentEvent]) -> None:
+        for event in events:
+            await self._safe_send(_event_to_msg(event), replay=True)
+
+    async def _follow_up(self, item: Instruction) -> None:
+        if not self.spawn_turn(UserInput(text=item.text)):
+            raise RuntimeError("Could not start the queued turn")
+        await self.channel.steered(item)
 
     async def stop_turn(self) -> bool:
         """Stop the active turn, repair its history, and notify the browser."""
+        if await self.channel.steering.stop(self.agent):
+            return True
         task = self._turn_task
         if task is None or task.done() or self._turn_terminal:
             await self._safe_send({"type": "stop_ignored"})
@@ -323,6 +337,7 @@ class WebSession:
         if self._background_task is not None:
             self._background_task.cancel()
             await asyncio.gather(self._background_task, return_exceptions=True)
+        await self.channel.steering.stop(self.agent)
         for pending in self._pending_confirms.values():
             if not pending.future.done():
                 pending.future.set_result(False)
@@ -380,6 +395,8 @@ class WebSession:
                                     self._turn_process_commands.add(command)
                         if isinstance(event, (Final, Error)):
                             self._turn_terminal = True
+                        if isinstance(event, Error):
+                            self.channel.steering.failed()
                         frame = _event_to_msg(event)
                         if (
                             isinstance(event, Final)
@@ -404,11 +421,13 @@ class WebSession:
                 raise
             except Exception as e:  # never let one turn kill the connection
                 self._turn_terminal = True
+                self.channel.steering.failed()
                 await self._safe_send(
                     {"type": "error", "message": f"internal error: {e!r}"},
                     replay=True,
                 )
-            await self._safe_send({"type": "turn_end"}, end_turn=True)
+            if self.channel.steering.queued is None:
+                await self._safe_send({"type": "turn_end"}, end_turn=True)
 
     async def _edit_turn(self, seq: object, text: object) -> None:
         """Rewind to a stored user message and regenerate from edited text."""
@@ -473,8 +492,10 @@ class WebSession:
 
     @property
     def busy(self) -> bool:
-        return self._selecting or (
-            self._turn_task is not None and not self._turn_task.done()
+        return (
+            self._selecting
+            or self.channel.steering.queued is not None
+            or (self._turn_task is not None and not self._turn_task.done())
         )
 
     def history(self) -> dict[str, Any]:
@@ -495,13 +516,16 @@ class WebSession:
             "persistent": False,
         }
 
-    def hello(self, *, home_inbox: bool) -> dict[str, Any]:
+    def hello(
+        self, *, home_inbox: bool, models: dict[str, Any] | None
+    ) -> dict[str, Any]:
         title = ""
         if self._store is not None and self._session_id is not None:
             meta = self._store.get(self._session_id)
             title = meta.title if meta is not None else ""
         return {
             "type": "hello",
+            "can_steer": callable(getattr(self.agent, "request_steer", None)),
             "home_inbox": home_inbox,
             "commands": getattr(self.agent, "commands", CommandCatalog()).metadata(),
             "agent": self.profile.name,
@@ -510,7 +534,7 @@ class WebSession:
                 "model",
                 self.profile.llm.model,
             ),
-            "picker": picker(self.agent),
+            "picker": models,
             "workspace": str(self.agent.tool_ctx.workspace),
             "session": self._session_id,
             "title": title,
@@ -538,9 +562,12 @@ class WebSession:
                 )
             )
 
+        models = await picker(self.agent)
+
         def greeting() -> dict[str, Any]:
             frame = self.hello(
-                home_inbox=getattr(inbox_profile, "home", None) is not None
+                home_inbox=getattr(inbox_profile, "home", None) is not None,
+                models=models,
             )
             if profile_id := getattr(
                 getattr(ws, "state", None), "mobile_profile_id", None
@@ -583,7 +610,8 @@ class WebSession:
             kind = msg.get("type")
             mobile = getattr(ws.state, "mobile", False)
             if mobile and (
-                kind not in ("user", "stop", "confirm_response", "select_model")
+                kind
+                not in ("user", "stop", "confirm_response", "select_model", "steer")
                 or (
                     kind == "confirm_response"
                     and (
@@ -597,7 +625,20 @@ class WebSession:
                     {"type": "error", "message": "Unsupported mobile action"}
                 )
                 continue
-            if kind == "select_model":
+            if kind == "steer":
+                await self.channel.steering.request(
+                    msg,
+                    agent=self.agent,
+                    driver=self._turn_task,
+                    blocked=self._closed
+                    or self._stopping
+                    or self._turn_terminal
+                    or bool(self._pending_confirms),
+                    settle=self._settle_steer,
+                    launch=self._follow_up,
+                    idle=self._idle,
+                )
+            elif kind == "select_model":
                 if self.busy or self._stopping:
                     await self._safe_send(
                         await select_model(self.agent, msg, busy=True)
@@ -613,44 +654,9 @@ class WebSession:
                     self._selecting = False
                     self._idle.set()
             elif kind == "user":
-                if not await self.channel.new_input(msg, busy=self.busy):
-                    continue
-                text = msg.get("text", "")
-                try:
-                    attachments = _validate_attachments(msg.get("attachments"))
-                    # UserInput re-validates the *aggregate* (count + total
-                    # decoded size); pydantic's ValidationError subclasses
-                    # ValueError, so an over-limit batch is refused here as a
-                    # per-turn error instead of killing the socket.
-                    incoming = (
-                        UserInput(text=text, attachments=attachments)
-                        if text.strip() or attachments
-                        else None
-                    )
-                except ValueError as e:
-                    await self.channel.receipt(msg, accepted=False)
-                    await self._safe_send(
-                        {"type": "error", "message": f"attachment error: {e}"}
-                    )
-                    await self._safe_send({"type": "turn_end"})
-                    continue
-                if incoming is None:
-                    if "client_id" in msg:
-                        await self.channel.receipt(msg, accepted=False)
-                        await self._safe_send({"type": "turn_end"})
-                else:
-                    # Launch as a tracked task so confirm replies can still be
-                    # read concurrently while the server owns the running work.
-                    accepted = self.spawn_turn(incoming)
-                    await self.channel.receipt(msg, accepted=accepted)
-                    if not accepted:
-                        await self._safe_send({"type": "turn_busy"})
-                    elif (
-                        "client_id" not in msg
-                        and attachments
-                        and getattr(ws.state, "mobile", False)
-                    ):
-                        await self._safe_send({"type": "upload_accepted"})
+                await accept_user(
+                    self.channel, msg, self.spawn_turn, busy=self.busy, mobile=mobile
+                )
             elif kind == "stop":
                 await self.stop_turn()
             elif kind == "edit":

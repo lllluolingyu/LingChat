@@ -120,6 +120,7 @@ type ComposerProps = {
   sourcesOpen: boolean;
   canAttach: boolean;
   onAttach: () => void;
+  onSteer?: () => void;
   running: boolean;
   enabled: boolean;
   onPress: () => void;
@@ -130,6 +131,7 @@ export function Composer({
   sourcesOpen,
   canAttach,
   onAttach,
+  onSteer,
   running,
   enabled,
   onPress,
@@ -163,6 +165,17 @@ export function Composer({
         accessibilityLabel="Message"
         style={[S.body, styles.field]}
       />
+      {running && onSteer && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Steer response"
+          accessibilityHint="Send this instruction at the next safe step"
+          onPress={onSteer}
+          style={({ pressed }) => [styles.steer, pressed && { opacity: 0.6 }]}
+        >
+          <Text style={[S.body, { color: color.accent, fontWeight: '600' }]}>Steer</Text>
+        </Pressable>
+      )}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={running ? 'Stop response' : 'Send message'}
@@ -231,5 +244,6 @@ const styles = StyleSheet.create({
     borderRadius: 23,
   },
   field: { flex: 1, minHeight: 44, maxHeight: 140, paddingVertical: 10 },
+  steer: { minHeight: 44, minWidth: 54, alignItems: 'center', justifyContent: 'center' },
   send: { borderRadius: 22, backgroundColor: color.primary },
 });

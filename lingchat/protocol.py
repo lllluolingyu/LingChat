@@ -157,8 +157,12 @@ def _event_to_msg(event: AgentEvent) -> dict[str, Any]:
             return _timing_msg(stats)
         case TodoUpdated(todos):
             return {"type": "todos", "todos": [item.model_dump() for item in todos]}
-        case TurnCancelled(reason):
-            return {"type": "cancelled", "reason": reason}
+        case TurnCancelled(reason, steered=steered):
+            return {
+                "type": "cancelled",
+                "reason": reason,
+                **({"steered": True} if steered else {}),
+            }
         case Final(content):
             if command := getattr(event, "command", None):
                 payload = {"type": "final", "text": content, "command": command}

@@ -5,6 +5,16 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+### Added
+
+- LingChat, AgentGUI and the mobile app show which profile models are
+  configured. With the current LingCore checkout, you can
+  [recover an unavailable selection](README.md#switch-models-within-a-lingcore-chat)
+  before opening a chat.
+- [Steer a running LingCore response](README.md#steer-a-running-response)
+  with one text instruction. A running tool can finish first. Reconnecting
+  restores a queued instruction and Stop returns it to the draft.
+
 ### Changed
 
 - AgentGUI labels the stock Coding profile by its purpose. The active
