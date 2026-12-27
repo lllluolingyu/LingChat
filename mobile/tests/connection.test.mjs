@@ -10,6 +10,7 @@ import {
 } from '../src/connection.ts';
 import { AppActivity } from '../src/activity.ts';
 import { ChatCache } from '../src/chat-cache.ts';
+import { modelRequest } from '../src/models.ts';
 
 function fixture(t) {
   const server = new Noise('IK', false);
@@ -106,6 +107,37 @@ test('one encrypted channel handles refresh, detach and reattach without crossin
   };
   send({ id: v2.id, closed: 4401 });
   assert.equal(close, 4401);
+});
+
+test('an encrypted model confirmation is never reused on a new viewer', (t) => {
+  const { link, accept, sent } = fixture(t);
+  const channel = connection(link);
+  const first = channel.chat('first');
+  const { receive, send } = accept();
+  const { id } = receive();
+  const picker = {
+    names: ['quick', 'review'],
+    name: 'quick',
+    model: 'small',
+    backend: 'openai',
+    efforts: [],
+    effort: null,
+  };
+  const change = modelRequest(picker, { kind: 'model', name: 'review', confirmed: true });
+  first.sendFrame(change);
+  assert.deepEqual(receive(), { id, frame: change });
+  first.close();
+  assert.deepEqual(receive(), { id, detach: true });
+  const next = channel.chat('second');
+  const viewer = receive();
+  assert.equal(viewer.session, 'second');
+  const frames = [];
+  next.onmessage = (e) => frames.push(JSON.parse(e.data));
+  send({ id, frame: { type: 'model_state', picker: { ...picker, name: 'review' } } });
+  const hello = { type: 'hello', can_select_model: true, picker };
+  send({ id: viewer.id, frame: hello });
+  assert.deepEqual(frames, [hello]);
+  assert.equal(sent.length, 0);
 });
 
 test('a photo spans multiple relay records and stays on its original chat', (t) => {

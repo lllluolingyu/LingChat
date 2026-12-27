@@ -5,6 +5,7 @@ import { readFile, type Attachments } from './useAttachments';
 import { ApiError, request } from './api';
 import type { AppActivity } from './activity';
 import type { ChatSocket } from './encrypted';
+import { modelRequest, type ModelChange } from './models';
 import { connection, disconnect } from './connection';
 import { agendaMutation } from './content';
 import type { ChatCache } from './chat-cache';
@@ -108,6 +109,8 @@ export function useChatSession(
   const socket = useRef<ChatSocket | null>(null);
   const current = useRef(session);
   const sending = useRef(false);
+  // Synchronously fence double taps and submissions before React repaints.
+  const pendingModel = useRef<ChatSocket | null>(null);
   const [opened] = useState(() => performance.now());
   useEffect(() => {
     if (cache.get(current.current)?.visible.length) timings.record('Cached chat', opened);
@@ -207,6 +210,7 @@ export function useChatSession(
           if (!f.session) return;
           timings.record(cursor && f.history?.offset ? 'Chat sync' : 'Chat', started);
           failures = 0;
+          pendingModel.current = null;
           setCommands(f.commands ?? []);
           current.current = f.session;
           remember(f.session);
@@ -214,6 +218,9 @@ export function useChatSession(
           setTitle(f.title || 'New chat');
           setState('online');
           sending.current = !!f.running;
+        } else if (f.type === 'model_state') {
+          if (pendingModel.current !== ws) return;
+          pendingModel.current = null;
         } else if (f.type === 'turn_end') {
           settle(cache.settle(current.current, f.last_client_id), true);
           measurement.current = null;
@@ -241,6 +248,8 @@ export function useChatSession(
         unconfirmed();
         pendingUpload.current = null;
         setUploading(false);
+        pendingModel.current = null;
+        dispatch({ type: 'model_disconnected' });
         setState('offline');
         if (e.code === 4401) {
           expired();
@@ -274,6 +283,7 @@ export function useChatSession(
       unsubscribe();
       clearTimeout(reconnect);
       clearTimeout(timer);
+      pendingModel.current = null;
       socket.current?.close();
       socket.current = null;
     };
@@ -303,17 +313,25 @@ export function useChatSession(
     }, 90_000);
     return () => clearTimeout(timer);
   }, [link, uploading]);
+  useEffect(() => {
+    if (!chat.switching) return;
+    // Resolve a lost acknowledgement with a fresh hello, never by resending
+    // a consent decision. Only close this viewer on a multiplexed connection.
+    const ws = pendingModel.current;
+    const timer = setTimeout(() => {
+      if (ws && pendingModel.current === ws && socket.current === ws) ws.close();
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [chat.switching]);
   const ready = state === 'online';
   useEffect(() => {
     if (ready) cache.display(current.current, chat.rows);
   }, [cache, ready, chat.rows]);
-  const canAttach = !uploading && !picking && !forking && files.length < maxFiles;
-  const canSubmit =
-    ready && !picking && !uploading && !forking && (!!draft.trim() || !!files.length);
-  const hints =
-    ready && !chat.running && !files.length && !picking && !forking
-      ? commandHints(commands, draft)
-      : [];
+  const free = !uploading && !picking && !forking && !chat.switching;
+  const canAttach = free && files.length < maxFiles;
+  const canSubmit = ready && free && (!!draft.trim() || !!files.length);
+  const idle = ready && free && !chat.running && !chat.approvals.length;
+  const hints = idle && !files.length ? commandHints(commands, draft) : [];
   function send(data: object) {
     if (!ready || socket.current?.readyState !== WebSocket.OPEN) return false;
     try {
@@ -322,6 +340,22 @@ export function useChatSession(
       return true;
     } catch {
       return false;
+    }
+  }
+  function selectModel(change: ModelChange) {
+    const ws = socket.current;
+    if (!idle || !ws || !chat.picker || sending.current || pendingModel.current) return;
+    const request = modelRequest(chat.picker, change);
+    if (!request) return;
+    pendingModel.current = ws;
+    dispatch({ type: 'model_pending' });
+    if (!send(request)) {
+      pendingModel.current = null;
+      dispatch({
+        type: 'model_state',
+        picker: chat.picker,
+        error: 'Could not send the change. Check the connection and try again.',
+      });
     }
   }
   function submitted(text: string, client_id: string) {
@@ -346,7 +380,8 @@ export function useChatSession(
   }
   async function submit(text: string) {
     const ws = socket.current;
-    if (!canSubmit || !ws || !current.current || sending.current) return;
+    if (!canSubmit || !ws || !current.current || sending.current || pendingModel.current)
+      return;
     const client_id = randomUUID();
     if (!files.length) {
       if (!text || !send({ type: 'user', text, client_id })) {
@@ -393,7 +428,14 @@ export function useChatSession(
   const fork = useCallback(
     async (seq?: number) => {
       const ws = socket.current;
-      if (!current.current || !ws || forking || (seq !== undefined && sending.current)) return;
+      if (
+        !current.current ||
+        !ws ||
+        forking ||
+        pendingModel.current ||
+        (seq !== undefined && sending.current)
+      )
+        return;
       setForking(true);
       try {
         const copy = await request<Session>(
@@ -430,6 +472,9 @@ export function useChatSession(
     ready,
     canAttach,
     canSubmit,
+    idle,
+    selectModel,
+    dismissModelError: () => dispatch({ type: 'dismiss_model_error' }),
     hints,
     submit,
     decide,

@@ -1,4 +1,6 @@
 // Pure wire handling shared with the Node contract tests. Never put credentials in URLs.
+import { readPicker, type ModelPicker } from './models.ts';
+
 export type Link = { origin: string; token: string };
 export type Invite = { origin: string; ticket: string };
 export type Claim = {
@@ -229,6 +231,9 @@ export type Frame = {
   unconfirmed?: Row;
   state?: DeliveryState;
   can_fork?: boolean;
+  can_select_model?: boolean;
+  picker?: unknown;
+  error?: string | null;
   seq?: number;
   attachments?: AttachmentInfo[];
   profile_id?: string;
@@ -250,6 +255,9 @@ export type Frame = {
   partial_content?: string;
 };
 export type Chat = {
+  picker?: ModelPicker;
+  switching: boolean;
+  modelError?: string;
   status?: StatusReply;
   statusDelivery?: Delivery;
   checkingStatus: boolean;
@@ -260,6 +268,7 @@ export type Chat = {
   approvals: Approval[];
 };
 export const empty: Chat = {
+  switching: false,
   checkingStatus: false,
   statusDelivery: undefined,
   rows: [],
@@ -311,9 +320,31 @@ export function reduce(chat: Chat, f: Frame): Chat {
       return {
         ...(f.replay ?? []).reduce(reduce, history(f)),
         approvals: f.approvals ?? [],
+        picker: f.can_select_model === true ? readPicker(f.picker) : undefined,
       };
     case 'monitor':
-      return { ...history(f), running: true };
+      return { ...history(f), running: true, picker: chat.picker, switching: chat.switching };
+    case 'model_pending':
+      return { ...chat, switching: true, modelError: undefined };
+    case 'model_state': {
+      if (!chat.switching) return chat;
+      const picker = readPicker(f.picker);
+      return {
+        ...chat,
+        picker,
+        switching: false,
+        modelError:
+          typeof f.error === 'string' && f.error
+            ? f.error
+            : picker
+              ? undefined
+              : 'Model controls are unavailable. Reconnect to refresh.',
+      };
+    }
+    case 'dismiss_model_error':
+      return { ...chat, modelError: undefined };
+    case 'model_disconnected':
+      return { ...chat, picker: undefined, switching: false, modelError: undefined };
     case 'sent': {
       const delivery: Delivery | undefined = f.client_id
         ? { id: f.client_id, state: 'sending' }

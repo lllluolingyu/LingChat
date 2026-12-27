@@ -37,6 +37,10 @@ export const { recordUsage, recordTiming, closeReply } = usage;
 export function setAgentIdentity(name, model) {
   agentName = name || "the agent";
   modelName = model || "";
+  if (threadEl.querySelector(".empty-state")) {
+    removeEmptyState();
+    showEmptyState();
+  }
 }
 
 export function setEditHandler(handler) {

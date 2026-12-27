@@ -6,6 +6,7 @@
 // view), the composer with its attachment tray, the theme toggle, and boot.
 // Plain ES modules, no build step: the browser loads this file directly.
 
+import { createModelPicker } from "/shared/model-picker.js";
 import { createAttachmentQueue } from "/shared/attachments.js";
 import { newClientId } from "/shared/delivery.js";
 import { createCommandMenu } from "/shared/command-menu.js";
@@ -163,6 +164,11 @@ function reloadTranscript(note = null) {
 }
 
 // --- slash-command menu -----------------------------------------------------
+const modelPicker = createModelPicker({
+  send: wsSend,
+  onChange: updateSendState,
+  onError: (message) => addNote("error", message),
+});
 const statusCard = createStatusCard(focusInput);
 const commands = createCommandMenu({
   inputEl,
@@ -188,7 +194,17 @@ function handle(msg) {
       if (msg.running !== false) showTyping();
       else hideTyping();
       break;
+    case "model_state":
+      modelPicker.update(msg.picker, msg.error);
+      if (identity && msg.picker) {
+        identity.picker = msg.picker;
+        const name = identity.agent || identity.backend || t("thread.the_agent");
+        setAgentIdentity(name, msg.picker.model, identity.backend);
+      }
+      updateSendState();
+      break;
     case "hello": {
+      modelPicker.update(msg.picker);
       commandNote = null;
       selectInbox(msg.home_inbox ? `/api/sessions/${encodeURIComponent(msg.session)}/home/inbox` : null);
       updateLimits(msg.limits);
@@ -197,7 +213,7 @@ function handle(msg) {
       identity = msg;
       busySession = null;
       const agentName = msg.agent || msg.backend || t("thread.the_agent");
-      setAgentIdentity(agentName, msg.model || "", msg.backend || "");
+      setAgentIdentity(agentName, msg.picker?.model || msg.model || "", msg.backend || "");
       currentCapabilities = msg.capabilities || {};
       setCapabilities(currentCapabilities);
       $("fork-chat").hidden = !currentCapabilities.fork;
@@ -252,6 +268,7 @@ function handle(msg) {
       setTurnActive(false);
       selectInbox(null);
       agentChip.hidden = true;
+      modelPicker.update(null);
       identity = null;
       busySession = msg;
       setAgentIdentity("", "");
@@ -383,7 +400,9 @@ function handle(msg) {
 // --- composer ----------------------------------------------------------------
 
 function updateSendState() {
+  modelPicker.lock(!connected || turnActive || transcriptSyncing);
   sendEl.disabled =
+    modelPicker.pending ||
     turnActive ||
     transcriptSyncing ||
     attachments.busy ||
@@ -426,6 +445,7 @@ function renderAttachmentTray() {
 }
 
 function send() {
+  if (modelPicker.pending) return;
   const text = inputEl.value;
   if (
     turnActive ||
@@ -559,6 +579,7 @@ langToggle.addEventListener("click", () => setLang(nextLang()));
 // plus the transcript, whose tool and note labels were rendered in the old
 // language and are cheapest to get right by replaying it.
 onLangChange(() => {
+  modelPicker.render();
   applyI18n();
   syncThemeLabel();
   syncLangLabel();
@@ -567,7 +588,7 @@ onLangChange(() => {
   refreshSessions();
   if (identity) {
     const agentName = identity.agent || identity.backend || t("thread.the_agent");
-    setAgentIdentity(agentName, identity.model || "", identity.backend || "");
+    setAgentIdentity(agentName, identity.picker?.model || identity.model || "", identity.backend || "");
     agentChip.title = t("thread.workspace", { path: identity.workspace });
     inputEl.placeholder = t("composer.placeholder_named", { name: agentName });
   } else {
@@ -592,6 +613,7 @@ initConnection({
   onMessage: handle,
   onConnectedChange: (c) => {
     connected = c;
+    if (!c) modelPicker.update(null);
     if (!c) delivery.interrupt();
     if (!c) selectInbox(null);
     if (!c) attachments.reset();

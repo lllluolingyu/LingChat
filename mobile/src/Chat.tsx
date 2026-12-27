@@ -17,6 +17,7 @@ import { AttachmentTray } from './AttachmentTray';
 import { DeliveryLabel } from './DeliveryLabel';
 import { MessageRow } from './MessageRow';
 import { MarkdownReply } from './MarkdownReply';
+import { ModelControls } from './ModelControls';
 import { StatusCard } from './StatusCard';
 import { runsOnSelection, serverLabel } from './protocol';
 import { type ChatSessionOptions, useChatSession } from './useChatSession';
@@ -59,7 +60,6 @@ function Conversation({
   history: ReturnType<typeof useChatHistory>;
 }) {
   const { link, change, draft, attachments, edit, cache, session } = options;
-  const { picking } = attachments;
   const [openingTitle] = useState(() => {
     if (session === null) return 'New chat';
     return (
@@ -95,6 +95,9 @@ function Conversation({
     ready,
     canAttach,
     canSubmit,
+    idle,
+    selectModel,
+    dismissModelError,
     hints,
     submit,
     decide,
@@ -204,12 +207,7 @@ function Conversation({
               </>
             )}
             {chat.rows.map((m, i) => (
-              <MessageRow
-                key={i}
-                row={m}
-                fork={fork}
-                enabled={ready && !chat.running && !forking && !uploading && !picking}
-              />
+              <MessageRow key={i} row={m} fork={fork} enabled={idle} />
             ))}
             {!!chat.partial && !!partial && <MarkdownReply text={partial} />}
             {chat.running &&
@@ -286,7 +284,9 @@ function Conversation({
             },
           ]}
         >
-          <Text style={[S.body, { color: color.accent, fontWeight: '600' }]}>{command.name}</Text>
+          <Text style={[S.body, { color: color.accent, fontWeight: '600' }]}>
+            {command.name}
+          </Text>
           <Text numberOfLines={1} style={[S.muted, S.flex]}>
             {command.description}
           </Text>
@@ -302,6 +302,16 @@ function Conversation({
             setShowSources(false);
             void attachments.pick(source);
           }}
+        />
+      )}
+      {ready && !history.visible && !chat.status && !showSources && (
+        <ModelControls
+          picker={chat.picker}
+          enabled={idle}
+          switching={chat.switching}
+          error={chat.modelError}
+          dismissError={dismissModelError}
+          select={selectModel}
         />
       )}
       {state !== 'busy' && (

@@ -16,6 +16,32 @@ on wide tables and code blocks. Tap a citation to check its destination
 before opening it. Remote images appear as links, and HTML stays literal.
 Your messages and tool approval requests are shown as plain text.
 
+### Switch models and reasoning effort
+
+Between replies, tap the **model name** above the message field to see the
+choices allowed by the current profile. Choose a different model and review
+the prompt before tapping **Switch model**. A new provider may receive
+retained messages, attachments, tool results and profile memory. **Cancel**
+keeps the current model.
+
+Tap the **effort** next to the model to change the reasoning level. It appears
+only when the active model offers multiple levels. For example, Daily's
+`openai-siwc` option offers `low`, `medium`, `high` and `xhigh`, starting
+at `medium`. DeepSeek Flash offers `low`, `high` and `max`, starting at
+`high`. The Emotional support profile starts Astra at `xhigh`.
+
+The controls leave your draft and attachments in place. Home confirms the
+selection before you can send, and each saved chat remembers the last effort
+for each model. New chats use the profile defaults. After reconnecting, the
+app checks the active selection without repeating a switch.
+
+If the controls are missing, check that the profile allows a choice and
+both the host and app are up to date. Restart LingChat with the same profile
+and mobile address, then reload the app from Metro or install an updated
+standalone build. Existing chats and current device grants need no migration.
+
+### Attachments and history
+
 Tap the **paperclip** beside the composer to choose **Photos**, **Camera**
 or **Files**. Review the thumbnails and filenames, remove items with **×**,
 then tap Send with or without a caption. Photos and camera shots are converted
@@ -338,10 +364,13 @@ over HTTPS and WSS in proxy mode. Treat them as private like any
 
 From `mobile/`, run `npm run typecheck`, `npm test` and
 `npx expo export --platform all`. Export produces JavaScript bundles.
-From the LingChat repository root, run `uv run pytest tests/test_mobile.py tests/test_wifi.py tests/test_relay.py`
+From the LingChat repository root, run `uv run pytest tests/test_mobile*.py tests/test_wifi.py tests/test_relay.py`
 for the isolated server and pairing tests.
 
-For a device check, pair a test profile, open Today, send a chat message
-and request a reminder. Background and reopen the app during confirmation.
-Verify the pending prompt returns once. Check the Home inbox after delivery,
-then revoke the test phone from the computer while Chat is open.
+For a device check, pair a test profile and open Today. In Chat, write a
+draft, cancel a model change, then switch models and adjust effort. Verify the
+draft survives and `/status` agrees with the controls after sending the
+message and reopening the chat. Request a reminder. Background and reopen
+the app during confirmation. Verify the pending prompt returns once.
+Check the Home inbox after delivery, then revoke the test phone from the
+computer while Chat is open.

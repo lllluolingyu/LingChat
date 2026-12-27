@@ -21,6 +21,7 @@ from lingcore.media_types import (
 
 from lingchat.home import watch_inbox
 from lingchat.live import LiveChannel, pump_background
+from lingchat.model_selection import picker, select_model
 
 from .attachments import display_turns, validate_attachments
 from .backends.base import AgentBackend, NativeEventBackend, UserTurn
@@ -52,6 +53,7 @@ class ChatConnection:
         self.closed = False
         self.stopping = False
         self.forking = False
+        self.selecting = False
         self.terminal = False
         self.started = False
         self.transient: list[dict[str, Any]] = []
@@ -79,6 +81,7 @@ class ChatConnection:
     def busy(self) -> bool:
         return (
             self.forking
+            or self.selecting
             or self.stopping
             or self.native_responding
             or self.native_waiting
@@ -251,6 +254,9 @@ class ChatConnection:
             session=self.session.id,
             backend=self.session.backend,
             model=self.session.model_label,
+            picker=picker(getattr(self.backend, "agent", None))
+            if self.session.backend == "lingcore"
+            else None,
             native_model=self.session.native_model,
             workspace=self.session.workspace,
             autonomy=self.session.autonomy,
@@ -370,6 +376,19 @@ class ChatConnection:
             return
         if kind == "stop":
             await self.stop()
+            return
+        if kind == "select_model" and self.session.backend == "lingcore":
+            agent = getattr(self.backend, "agent", None)
+            if self.busy:
+                await self.send(await select_model(agent, msg, busy=True))
+                return
+            self.selecting = True
+            self.idle.clear()
+            try:
+                await self.send(await select_model(agent, msg, busy=False))
+            finally:
+                self.selecting = False
+                self.mark_idle()
             return
         if kind not in {"user", "edit"}:
             await self.send(frame("error", message="unknown client message"))

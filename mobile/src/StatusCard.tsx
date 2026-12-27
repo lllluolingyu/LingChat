@@ -1,10 +1,9 @@
 import React from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { X } from 'lucide-react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { ChatDialog } from './chrome/ChatDialog';
 import type { SessionStatus, StatusReply } from './protocol';
 import { statusDetails } from './status';
-import { Action, color, S } from './ui';
+import { color, S } from './ui';
 
 function Snapshot({ data: s }: { data: SessionStatus }) {
   const info = statusDetails(s);
@@ -76,60 +75,20 @@ function Snapshot({ data: s }: { data: SessionStatus }) {
 export function StatusCard({ reply, close }: { reply: StatusReply; close: () => void }) {
   const meta = [reply.data?.profile, reply.data?.session].filter(Boolean).join(' · ');
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={close}>
-      <SafeAreaView style={styles.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={close} />
-        <View style={styles.card} accessibilityViewIsModal onAccessibilityEscape={close}>
-          <View style={styles.header}>
-            <View style={S.flex}>
-              <Text accessibilityRole="header" style={styles.heading}>
-                Session status
-              </Text>
-              {!!meta && <Text style={styles.secondary}>{meta}</Text>}
-            </View>
-            <Action label="Close session status" icon={X} onPress={close} />
-          </View>
-          <ScrollView contentContainerStyle={styles.content} bounces={false}>
-            {reply.data ? (
-              <Snapshot data={reply.data} />
-            ) : (
-              <Text selectable style={S.body}>
-                {reply.text}
-              </Text>
-            )}
-          </ScrollView>
-        </View>
-      </SafeAreaView>
-    </Modal>
+    <ChatDialog title="Session status" meta={meta} close={close}>
+      {reply.data ? (
+        <Snapshot data={reply.data} />
+      ) : (
+        <Text selectable style={S.body}>
+          {reply.text}
+        </Text>
+      )}
+    </ChatDialog>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 16,
-    backgroundColor: color.backdrop,
-  },
-  card: {
-    width: '100%',
-    maxWidth: 440,
-    maxHeight: '94%',
-    borderRadius: 22,
-    backgroundColor: color.panel,
-    overflow: 'hidden',
-  },
-  header: {
-    ...S.spread,
-    borderBottomColor: color.line,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingVertical: 10,
-    paddingLeft: 20,
-    paddingRight: 10,
-  },
   heading: { fontWeight: '600', fontSize: 16, color: color.ink },
-  content: { padding: 20 },
   model: { fontWeight: '600', fontSize: 21, color: color.ink, marginBottom: 3 },
   secondary: {
     color: color.muted,

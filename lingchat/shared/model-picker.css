@@ -1,0 +1,30 @@
+#model-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 2px 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+#model-picker[hidden], #model-picker select[hidden] { display: none; }
+#model-picker select {
+  min-width: 0;
+  max-width: 39%;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: var(--surface-input);
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+#model-picker select:hover { border-color: var(--border-strong); }
+#model-picker select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#model-picker select:disabled { opacity: .65; cursor: default; }
+#model-detail {
+  color: var(--muted-solid);
+  margin-inline-start: 3px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}

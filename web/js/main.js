@@ -7,6 +7,7 @@ import { installDevices } from "./devices.js";
 // view), the composer with its attachment tray, the theme toggle, and boot.
 // Plain ES modules, no build step: the browser loads this file directly.
 
+import { createModelPicker } from "/shared/model-picker.js";
 import { createAttachmentQueue } from "/shared/attachments.js";
 import { newClientId } from "/shared/delivery.js";
 import { createCommandMenu } from "/shared/command-menu.js";
@@ -90,6 +91,7 @@ const focusInput = () => {
 };
 
 let connected = false;
+let activeProfile = "";
 let turnActive = false;
 let transcriptSyncing = false;
 let transcriptSyncGeneration = 0;
@@ -146,6 +148,11 @@ function reloadTranscript(notes = []) {
 }
 
 // --- slash-command menu -----------------------------------------------------
+const modelPicker = createModelPicker({
+  send: wsSend,
+  onChange: updateSendState,
+  onError: (message) => addNote("error", message),
+});
 const statusCard = createStatusCard(focusInput);
 const commands = createCommandMenu({
   inputEl,
@@ -170,13 +177,23 @@ function handle(msg) {
       setTurnActive(true);
       showTyping();
       break;
+    case "model_state":
+      modelPicker.update(msg.picker, msg.error);
+      if (msg.picker) {
+        setAgentIdentity(activeProfile, msg.picker.model);
+        agentChip.textContent = activeProfile + " · " + msg.picker.model;
+      }
+      updateSendState();
+      break;
     case "hello": {
+      modelPicker.update(msg.picker);
       selectInbox(msg.home_inbox ? "/api/home/inbox" : null);
       updateLimits(msg.limits);
       commands.setCommands(msg.commands);
       statusCard.reset(msg.commands);
       const agentName = msg.agent || "the agent";
-      setAgentIdentity(agentName, msg.model || "");
+      activeProfile = agentName;
+      setAgentIdentity(agentName, msg.picker?.model || msg.model || "");
       agentChip.textContent = `${msg.agent} · ${msg.model}`;
       agentChip.title = `Workspace: ${msg.workspace}`;
       agentChip.hidden = false;
@@ -226,6 +243,7 @@ function handle(msg) {
       setTurnActive(false);
       selectInbox(null);
       agentChip.hidden = true;
+      modelPicker.update(null);
       setAgentIdentity("", "");
       inputEl.placeholder = "Message the agent…";
       commands.setCommands([]);
@@ -363,7 +381,9 @@ function handle(msg) {
 // --- composer ----------------------------------------------------------------
 
 function updateSendState() {
+  modelPicker.lock(!connected || turnActive || transcriptSyncing);
   sendEl.disabled =
+    modelPicker.pending ||
     turnActive ||
     transcriptSyncing ||
     attachments.busy ||
@@ -404,6 +424,7 @@ function renderAttachmentTray() {
 }
 
 function send() {
+  if (modelPicker.pending) return;
   const text = inputEl.value;
   if (
     turnActive ||
@@ -536,6 +557,7 @@ initConnection({
   onMessage: handle,
   onConnectedChange: (c) => {
     connected = c;
+    if (!c) modelPicker.update(null);
     if (!c) delivery.interrupt();
     if (!c) attachments.reset();
     stopEl.disabled = !c || !turnActive;

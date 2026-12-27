@@ -96,6 +96,7 @@ async def check(browser, gui):
     sys.path.insert(0, str(ROOT))
     from lingchat._web import CONTENT_SECURITY_POLICY
     from tests.browser_delivery import check_delivery
+    from tests.browser_models import check_models
 
     web = ROOT / ("agentgui/web" if gui else "web")
     context = await browser.new_context(viewport={"width": 1280, "height": 900})
@@ -254,6 +255,7 @@ async def check(browser, gui):
     await page.route("http://lingchat.test/**", serve)
     await page.goto("http://lingchat.test/#session-a")
     await wait(page, "document.querySelectorAll('.tool-card').length === 20")
+    await check_models(page, hello)
     await check_delivery(page, hello, gui, wait)
     await page.locator("#home-inbox summary").click()
     await wait(

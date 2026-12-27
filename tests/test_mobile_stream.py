@@ -56,13 +56,29 @@ async def test_mobile_stream_lifecycle(
         channels.append(wifi)
         yield
 
+    class Provider(FakeLLM):
+        def __init__(self, **kwargs: Any) -> None:
+            self.model = kwargs["model"]
+            self.sampling = kwargs["sampling"]
+            super().__init__([{"text": "later" if "transport" in kwargs else "hi!"}])
+
+    # Exercise Daily's real catalog over the encrypted viewer without using
+    # either a live provider or the developer's ChatGPT account.
+    daily = initialize_profile("daily", destination=tmp_path / "daily")
+    (daily / ".env").write_text(
+        "LINGCORE_DAILY_BACKEND=openai\nDEEPSEEK_API_KEY=fixture\n"
+        "LINGCORE_MODEL=deepseek-flash\nLINGCORE_API_KEY_ENV=DEEPSEEK_API_KEY\n"
+        "LINGCORE_REASONING_EFFORT=\n"
+    )
+    monkeypatch.setattr("lingcore.llm.LLMClient", Provider)
+    monkeypatch.setattr("lingcore.llm_responses.SIWCResponsesLLMClient", Provider)
+    monkeypatch.setattr("lingcore._siwc_readiness.account_problem", lambda *_: None)
     monkeypatch.setattr(Wifi, "listen", capture)
     app = create_app(
-        initialize_profile("daily", destination=tmp_path / "daily"),
+        daily,
         auth_token="browser-only",
         mobile_wifi=ADDRESS,
         device_directory=tmp_path / "devices",
-        llm_factory=lambda: FakeLLM([{"text": "hi!"}, {"text": "later"}]),
     )
     async with (
         app.router.lifespan_context(app),
@@ -104,6 +120,15 @@ async def test_mobile_stream_lifecycle(
             hello = (await p.receive())["frame"]
             sid = hello["session"]
             assert hello["type"] == "hello"
+            assert hello["can_select_model"]
+            assert hello["picker"]["efforts"] == ["low", "high", "max"]
+            assert hello["picker"]["effort"] == "high"
+            await p.write(
+                id=2, frame={"type": "select_model", "name": "openai", "effort": "max"}
+            )
+            flash = (await p.receive())["frame"]
+            assert flash["type"] == "model_state" and not flash["error"]
+            assert flash["picker"]["effort"] == "max"
             png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ9sAAAAASUVORK5CYII="
             files = [
                 {"name": "test.png", "data": png},
@@ -133,11 +158,37 @@ async def test_mobile_stream_lifecycle(
                 {"name": "data.bin", "kind": "binary", "size": 300_000},
             ]
             assert history["messages"][1]["seq"] == frame["seq"]
+            await p.write(
+                id=4,
+                frame={
+                    "type": "select_model",
+                    "name": "openai-siwc",
+                    "effort": None,
+                    "confirm_history": True,
+                },
+            )
+            changed = (await p.receive())["frame"]
+            assert changed["type"] == "model_state" and not changed["error"]
+            assert changed["picker"]["effort"] == "medium"
+            assert changed["picker"]["efforts"] == ["low", "medium", "high", "xhigh"]
+            await p.write(
+                id=4,
+                frame={
+                    "type": "select_model",
+                    "name": "openai-siwc",
+                    "effort": "high",
+                    "confirm_history": False,
+                },
+            )
+            updated = (await p.receive())["frame"]
+            assert updated["picker"]["effort"] == "high" and not updated["error"]
             await p.write(id=4, detach=True)
             await p.write(
                 method="WS", path="/ws", session=sid, id=5, cursor=history["cursor"]
             )
-            synced = (await p.receive())["frame"]["history"]
+            resumed = (await p.receive())["frame"]
+            assert resumed["picker"] == updated["picker"]
+            synced = resumed["history"]
             assert synced["offset"] == 2 and synced["messages"] == []
             await p.write(
                 id=5,
@@ -153,9 +204,22 @@ async def test_mobile_stream_lifecycle(
                 "state": "sent",
                 "client_id": "ios-1",
             }
+            while (reply := (await p.receive())["frame"])["type"] != "final":
+                assert reply["type"] not in ("turn_end", "error")
+            assert reply["text"] == "later"
             while (end := (await p.receive())["frame"])["type"] != "turn_end":
                 pass
             assert end["last_client_id"] == "ios-1"
+            await p.write(
+                id=5,
+                frame={
+                    "type": "select_model",
+                    "name": "openai",
+                    "confirm_history": True,
+                },
+            )
+            restored = (await p.receive())["frame"]
+            assert not restored["error"] and restored["picker"] == flash["picker"]
             await p.write(
                 method="POST",
                 path=f"/sessions/{sid}/fork",

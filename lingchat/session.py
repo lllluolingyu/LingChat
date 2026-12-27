@@ -37,6 +37,7 @@ from lingcore.tools.builtin.shell import allowlist_pattern_for
 
 from lingchat.home import watch_inbox
 from lingchat.live import LiveChannel, pump_background
+from lingchat.model_selection import picker, select_model
 from lingchat.protocol import (
     _attachment_payloads,
     _event_to_msg,
@@ -120,6 +121,7 @@ class WebSession:
         self._turn_task: asyncio.Task[None] | None = None
         self._turn_terminal = False
         self._stopping = False
+        self._selecting = False
         self._idle = asyncio.Event()
         self._idle.set()
         self._background_task: asyncio.Task[None] | None = None
@@ -238,7 +240,7 @@ class WebSession:
 
     def spawn_turn(self, incoming: UserInput) -> bool:
         """Launch one turn, refusing to queue behind an active turn."""
-        if self._closed or (self._turn_task is not None and not self._turn_task.done()):
+        if self._closed or self.busy:
             return False
         history = self.history()
         command = getattr(self.agent, "session_command", lambda _: None)(incoming)
@@ -464,12 +466,11 @@ class WebSession:
             await self._safe_send({"type": "edit_rejected", "message": str(exc)})
             return
 
-        # Rehydrate from the surviving branch while reusing the same model
-        # client and per-session tool options. LingCore restores any surviving
-        # compaction snapshot and dynamic-skill state during this rebuild.
+        # Recreate owned clients from the surviving selection. Only an injected
+        # client may be transferred across the old agent's aclose().
         previous = self.agent
         self._idle.clear()
-        self.agent = self._build_agent(llm=previous.llm)
+        self.agent = self._build_agent(llm=previous.llm if self._llm_factory else None)
         close = getattr(previous, "aclose", None)
         if close is not None:
             await close()
@@ -488,7 +489,9 @@ class WebSession:
 
     @property
     def busy(self) -> bool:
-        return self._turn_task is not None and not self._turn_task.done()
+        return self._selecting or (
+            self._turn_task is not None and not self._turn_task.done()
+        )
 
     def history(self) -> dict[str, Any]:
         if self._store is not None and self._session_id is not None:
@@ -518,7 +521,12 @@ class WebSession:
             "home_inbox": home_inbox,
             "commands": getattr(self.agent, "commands", CommandCatalog()).metadata(),
             "agent": self.profile.name,
-            "model": self.profile.llm.model,
+            "model": getattr(
+                getattr(self.agent, "current_model", None),
+                "model",
+                self.profile.llm.model,
+            ),
+            "picker": picker(self.agent),
             "workspace": str(self.agent.tool_ctx.workspace),
             "session": self._session_id,
             "title": title,
@@ -554,6 +562,9 @@ class WebSession:
                 getattr(ws, "state", None), "mobile_profile_id", None
             ):
                 frame["profile_id"] = profile_id
+                # Older hosts could include browser picker metadata but refused
+                # switches from a phone. Advertise mobile support explicitly.
+                frame["can_select_model"] = frame["picker"] is not None
             return frame
 
         await self.channel.attach(
@@ -586,8 +597,9 @@ class WebSession:
                 )
                 continue
             kind = msg.get("type")
-            if getattr(ws.state, "mobile", False) and (
-                kind not in ("user", "stop", "confirm_response")
+            mobile = getattr(ws.state, "mobile", False)
+            if mobile and (
+                kind not in ("user", "stop", "confirm_response", "select_model")
                 or (
                     kind == "confirm_response"
                     and (
@@ -601,7 +613,22 @@ class WebSession:
                     {"type": "error", "message": "Unsupported mobile action"}
                 )
                 continue
-            if kind == "user":
+            if kind == "select_model":
+                if self.busy or self._stopping:
+                    await self._safe_send(
+                        await select_model(self.agent, msg, busy=True)
+                    )
+                    continue
+                self._selecting = True
+                self._idle.clear()
+                try:
+                    await self._safe_send(
+                        await select_model(self.agent, msg, busy=False, mobile=mobile)
+                    )
+                finally:
+                    self._selecting = False
+                    self._idle.set()
+            elif kind == "user":
                 if not await self.channel.new_input(msg, busy=self.busy):
                     continue
                 text = msg.get("text", "")

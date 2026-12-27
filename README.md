@@ -120,6 +120,45 @@ enable it. The multi-backend implementation lives under `agentgui/`, its
 browser assets under `agentgui/web/`, and its adapter tests under
 `tests/test_agentgui_*.py` and `tests/agentgui_fakes/`.
 
+### Switch models within a LingCore chat
+
+Both browser UIs and [LingChat Mobile](mobile/README.md#switch-models-and-reasoning-effort)
+show a model selector above the composer for profiles with multiple
+`llm.options`. A second selector shows the current model's available
+reasoning levels. Wait for a turn to finish or stop it
+before switching. A change of model alias requires confirmation because
+the next request can send retained messages, tool results, attachments and
+profile memory to another provider. Each saved chat remembers its model
+and the last effort used for each model. A separate chat starts with
+`llm.select`.
+
+A profile can reference complete model files from
+`~/.config/lingcore/models/` or use bundled definitions. For example,
+`shared/review` reads `review.yaml` and requires the file to declare a
+`high` effort option in this example.
+
+```yaml
+llm:
+  select: chat
+  options:
+    chat: {ref: builtin/chatgpt}
+    review: {ref: shared/review, effort: high}
+```
+
+To run the emotional support profile, use
+`uv run lingchat -p ../profiles/psycho` or choose **LingCore · Emotional support**
+in the stock AgentGUI catalog. Use the same profile directory across
+frontends to share approved memory. For a custom catalog add the following
+entry, adjusting the path as needed.
+
+```toml
+[[model]]
+id = "lingcore-psycho"
+backend = "lingcore"
+profile = "~/LingCore/profiles/psycho"
+label = "LingCore · Emotional support"
+```
+
 ### Sign in with ChatGPT through LingCore
 
 Connect the account with LingCore, then list the model slugs enabled for that
@@ -441,6 +480,16 @@ JSON boolean `true` approves a confirmation; malformed or missing values deny.
 Confirm frames carry the shell `runner` and, only for an eligible in-flight
 `run_shell` call, an `allowlist_pattern`. The server recomputes that pattern
 from its stored command and ignores any client-supplied pattern.
+
+A LingCore `hello.picker` advertises the allowed aliases, active alias,
+model, backend and selectable efforts. Send
+`{type:"select_model", name, effort?, confirm_history?}` as an idle control.
+Changing aliases requires `confirm_history: true` after user confirmation.
+Both servers reply with `{type:"model_state", picker, error}`. Apply the
+returned state even if the switch failed. This control adds no chat row.
+Paired devices require `hello.can_select_model` to be `true` before offering
+the controls. They use the same chat connection over Wi-Fi, relay or WSS.
+After a disconnect, read the next greeting without replaying confirmation.
 
 For a receipt, give each submission a unique `client_id` of 1–64 ASCII
 letters, digits, underscores or hyphens. Both servers return

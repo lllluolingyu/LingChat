@@ -45,7 +45,7 @@ label = "Antigravity default"
 """
 )
 
-DEFAULT_CATALOG = (
+_CATALOG_WITH_DAILY = (
     _CATALOG_WITH_AGY
     + """
 [[model]]
@@ -53,6 +53,18 @@ id = "lingcore-daily"
 backend = "lingcore"
 profile = "~/LingCore/profiles/daily"
 label = "LingCore · Daily"
+"""
+)
+
+
+DEFAULT_CATALOG = (
+    _CATALOG_WITH_DAILY
+    + """
+[[model]]
+id = "lingcore-psycho"
+backend = "lingcore"
+profile = "~/LingCore/profiles/psycho"
+label = "LingCore · Emotional support"
 """
 )
 
@@ -100,7 +112,11 @@ class Catalog:
                 return cls.load_default()
         content = target.read_text(encoding="utf-8")
         # Earlier installations wrote the original defaults on first launch.
-        if path is None and content in {_ORIGINAL_CATALOG, _CATALOG_WITH_AGY}:
+        if path is None and content in {
+            _ORIGINAL_CATALOG,
+            _CATALOG_WITH_AGY,
+            _CATALOG_WITH_DAILY,
+        }:
             content = DEFAULT_CATALOG
         return cls.parse(content, target.parent)
 

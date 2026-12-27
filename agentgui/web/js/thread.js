@@ -47,6 +47,10 @@ export function setAgentIdentity(name, model, backend = "") {
   agentName = name || "";
   modelName = model || "";
   agentMark = markFor({ backend, id: model || "", native_model: model || "" });
+  if (threadEl.querySelector(".empty-state")) {
+    removeEmptyState();
+    showEmptyState();
+  }
 }
 
 function who() {

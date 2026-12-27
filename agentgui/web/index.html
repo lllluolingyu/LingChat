@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/style.css" />
   <link rel="stylesheet" href="/shared/home-inbox.css" />
   <link rel="stylesheet" href="/shared/status-card.css" />
+  <link rel="stylesheet" href="/shared/model-picker.css" />
   <link rel="stylesheet" href="/shared/delivery.css" />
   <script src="/js/bootstrap.js"></script>
 </head>
@@ -97,6 +98,11 @@
 
     <form id="composer" autocomplete="off">
       <div class="composer-inner">
+        <div id="model-picker" hidden>
+          <select id="profile-model" aria-label="Model"></select>
+          <select id="profile-effort" aria-label="Reasoning effort"></select>
+          <span id="model-detail" role="status"></span>
+        </div>
         <div id="attachment-tray" class="attachment-tray" hidden></div>
         <div class="input-shell">
           <button id="attach" class="icon-btn attach-btn" type="button" data-i18n-aria-label="composer.attach"

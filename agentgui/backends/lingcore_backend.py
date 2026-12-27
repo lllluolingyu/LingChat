@@ -543,7 +543,7 @@ class LingCoreBackend(BackendBase):
             raise ValueError("editing requires native session history")
         original = self.native.rewind_to_user_message(self.session.native_id, seq)
         previous = self.agent
-        self.agent = self._build(previous.llm)
+        self.agent = self._build(previous.llm if self.llm_factory else None)
         close = getattr(previous, "aclose", None)
         if close is not None:
             await close()
