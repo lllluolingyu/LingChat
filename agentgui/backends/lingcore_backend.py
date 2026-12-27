@@ -55,6 +55,7 @@ from agentgui.protocol import (
 )
 from agentgui.store import SessionRecord, Store
 from agentgui.usage import model_usage, timing_frame, usage_frame
+from lingchat.editing import close_replaced_agent, rebuild_for_edit
 
 from .base import ApproveFn, BackendBase, Capabilities, UserTurn
 
@@ -219,6 +220,7 @@ class LingCoreBackend(BackendBase):
         self.task: asyncio.Task[Any] | None = None
         self.agent: Agent | None = None
         self.native: SessionStore | None = None
+        self._edited_from: int | None = None
         self.profile: AgentProfile
         self.options: dict[str, Any]
         self.shell_commands: set[str] = set()
@@ -297,7 +299,8 @@ class LingCoreBackend(BackendBase):
             self.profile,
             confirm=self.confirm,
             base_dir=Path(self.session.workspace),
-            tool_options=self.options,
+            # Do not overwrite the live agent's skill or todo state on a failed edit.
+            tool_options=dict(self.options),
             llm=llm or (self.llm_factory() if self.llm_factory else None),
             session_store=self.native,
             session_id=self.session.native_id,
@@ -424,6 +427,7 @@ class LingCoreBackend(BackendBase):
         old_status = {
             t["seq"]: [f for f in t["frames"] if f["type"] in STATUS_FRAMES]
             for t in self.store.turns(self.session.id)
+            if self._edited_from is None or t["seq"] < self._edited_from
         }
         turns = []
         kept: list[dict[str, Any]] = []
@@ -536,18 +540,23 @@ class LingCoreBackend(BackendBase):
             kept.extend(status)
             turns.append({"seq": record.seq, "role": m.role, "frames": frames})
         self.store.replace_turns(self.session.id, turns)
+        self._edited_from = None
         return kept
 
     async def edit(self, seq: int, text: str) -> AsyncIterator[Frame]:
         if not self.native or not self.agent or not self.session.native_id:
             raise ValueError("editing requires native session history")
-        original = self.native.rewind_to_user_message(self.session.native_id, seq)
         previous = self.agent
-        self.agent = self._build(previous.llm if self.llm_factory else None)
-        close = getattr(previous, "aclose", None)
-        if close is not None:
-            await close()
-        self.store.truncate(self.session.id, seq)
+        self.agent, original = await rebuild_for_edit(
+            previous,
+            seq,
+            text,
+            lambda: self._build(previous.llm if self.llm_factory else None),
+        )
+        # The native edit has committed. Replace the display cache in one
+        # pass at turn end, excluding status frames from the discarded tail.
+        self._edited_from = seq
+        await close_replaced_agent(previous)
         yield frame("edit_accepted", seq=seq, text=text)
         async for event in self.run_turn(UserTurn(text, original.attachments)):
             yield event

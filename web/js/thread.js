@@ -11,6 +11,7 @@ import { createDelivery } from "/shared/delivery.js";
 import { createNotes } from "/shared/notes.js";
 import { createStreamView } from "/shared/stream-view.js";
 import { captureView, restoreView } from "/shared/thread-view.js";
+import { createUserEditor } from "/shared/user-editor.js";
 import { createUsageView } from "/shared/usage-view.js";
 import { renderMarkdown, attachCopyHandler, COPY_ICON_SVG } from "./markdown.js";
 
@@ -27,7 +28,6 @@ let typingEl = null;
 let stick = true; // keep the view glued to the newest message
 let agentName = "the agent";
 let modelName = "";
-let editHandler = null; // (seq, editedText) => boolean, injected by main.js
 let forkHandler = null; // async (seq, regenerateText?) => boolean, injected by main.js
 let attachmentDownloadHandler = null; // async (seq, index, name), injected by main.js
 // Per-reply usage and the session line under the composer; see usage-view.js.
@@ -41,10 +41,6 @@ export function setAgentIdentity(name, model) {
     removeEmptyState();
     showEmptyState();
   }
-}
-
-export function setEditHandler(handler) {
-  editHandler = handler;
 }
 
 export function setForkHandler(handler) {
@@ -220,60 +216,15 @@ function forkButton(seq, regenerateText = undefined) {
   return fork;
 }
 
-function startUserEdit(r, bubble, actions, text, attachments, seq) {
-  if (!editHandler || r.classList.contains("editing")) return;
-  r.classList.add("editing");
-  actions.hidden = true;
-  bubble.textContent = "";
-
-  const input = document.createElement("textarea");
-  input.className = "user-edit-input";
-  input.value = text;
-  input.rows = Math.min(8, Math.max(2, text.split("\n").length));
-  input.setAttribute("aria-label", "Edit message");
-  bubble.appendChild(input);
-  renderAttachments(bubble, attachments, seq);
-
-  const editActions = document.createElement("div");
-  editActions.className = "user-edit-actions";
-  const cancel = document.createElement("button");
-  cancel.type = "button";
-  cancel.className = "btn";
-  cancel.textContent = "Cancel";
-  const save = document.createElement("button");
-  save.type = "button";
-  save.className = "btn btn-primary";
-  save.textContent = "Save & regenerate";
-  editActions.append(cancel, save);
-  r.appendChild(editActions);
-
-  const finish = (shouldSave) => {
-    if (!r.classList.contains("editing")) return;
-    const edited = input.value;
-    if (shouldSave && !edited.trim() && !attachments.length) return;
-    if (shouldSave && !editHandler(seq, edited, r)) return;
-    if (shouldSave) {
-      // Editing branches the conversation: remove every rendered row after
-      // this user message. The server performs the matching durable rewind.
-      while (r.nextElementSibling) r.nextElementSibling.remove();
-      text = edited;
-    }
-    renderUserBubble(bubble, text, attachments, seq);
-    editActions.remove();
-    actions.hidden = false;
-    r.classList.remove("editing");
-    scrollToBottom(true);
-  };
-  cancel.addEventListener("click", () => finish(false));
-  save.addEventListener("click", () => finish(true));
-  input.addEventListener("keydown", (event) => {
-    if (event.isComposing) return;
-    if (event.key === "Escape") finish(false);
-    else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) finish(true);
-  });
-  input.focus();
-  input.setSelectionRange(input.value.length, input.value.length);
-}
+const editor = createUserEditor({
+  renderAttachments, renderUserBubble, scrollToBottom,
+  getLabels: () => ({
+    edit: "Edit message",
+    cancel: "Cancel",
+    save: "Save & regenerate",
+  }),
+});
+export const { setEditHandler, settleEdit } = editor;
 
 export function addUserMessage(text, attachments = [], synthetic = false, seq = null) {
   if (!synthetic) usage.beginReply();
@@ -295,7 +246,7 @@ export function addUserMessage(text, attachments = [], synthetic = false, seq = 
     edit.innerHTML =
       '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.8 2.3l2.9 2.9-7.5 7.5-3.5.6.6-3.5zM9.7 3.4l2.9 2.9" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Edit</span>';
     edit.addEventListener("click", () =>
-      startUserEdit(r, bubble, actions, text, attachments, seq),
+      editor.start(r, bubble, actions, text, attachments, seq),
     );
     actions.append(edit, forkButton(seq, text));
     r.appendChild(actions);
@@ -549,6 +500,7 @@ export function restoreThreadView(view) {
 }
 
 export function clearThread(preserveView = false) {
+  editor.reset();
   abandonStreaming();
   threadEl.textContent = "";
   pendingTools = [];

@@ -344,8 +344,10 @@ refused with `session_busy`.
 While a response is running, **Stop** cancels the model/tool task, removes its
 partial assistant/tool transcript, and keeps the submitted user message. A
 second submission is rejected instead of queued. Hover a stored user message
-and choose **Edit** to delete that message and the later branch, then regenerate
-from the edited text; any attachments on the original message are retained.
+and choose **Edit** to regenerate from that point with the original attachments.
+If the agent cannot reopen the conversation, the saved messages stay intact
+and the editor keeps your draft for retry. Once the server accepts the edit,
+the new turn replaces the selected message and everything after it.
 Choose **Fork** on a stored user message to copy the prefix into a new session
 and regenerate that message there, leaving the original branch intact. Fork on
 a final assistant reply opens a new continuation from that answer; intermediate

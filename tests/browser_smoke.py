@@ -96,6 +96,7 @@ async def check(browser, gui):
     sys.path.insert(0, str(ROOT))
     from lingchat._web import CONTENT_SECURITY_POLICY
     from tests.browser_delivery import check_delivery
+    from tests.browser_edit import check_edit
     from tests.browser_models import check_models
 
     web = ROOT / ("agentgui/web" if gui else "web")
@@ -291,19 +292,7 @@ async def check(browser, gui):
     await page.evaluate("__emit({type:'turn_end'})")
     await wait(page, "!document.querySelector('#attach').disabled")
 
-    # Real textarea edit keeps whitespace and ignores composing Ctrl+Enter.
-    await page.locator(".user-actions .edit-btn:not(.fork-btn)").first.click()
-    edit = page.locator(".user-edit-input")
-    text = "  /plan  indented\n\n"
-    await edit.fill(text)
-    before = await page.evaluate("__sent.length")
-    await edit.dispatch_event(
-        "keydown", {"key": "Enter", "ctrlKey": True, "isComposing": True}
-    )
-    assert await page.evaluate("__sent.length") == before
-    await edit.press("Control+Enter")
-    assert await page.evaluate("__sent.at(-1).text") == text
-    await page.evaluate("__emit({type:'turn_end'})")
+    await check_edit(page)
     await wait(
         page,
         "document.querySelectorAll('.tool-card').length === 20 && !document.querySelector('#attach').disabled",

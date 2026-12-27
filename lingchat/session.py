@@ -15,7 +15,6 @@ from fastapi import WebSocket
 from lingcore.agent import Agent
 from lingcore.background import BackgroundInput
 from lingcore.config import AgentProfile
-from lingcore.errors import SessionError
 from lingcore.events import (
     AgentEvent,
     Error,
@@ -35,6 +34,7 @@ from lingcore.plugins.commands import CommandCatalog
 from lingcore.sessions import SessionStore
 from lingcore.tools.builtin.shell import allowlist_pattern_for
 
+from lingchat.editing import EditRejected, close_replaced_agent, rebuild_for_edit
 from lingchat.home import watch_inbox
 from lingchat.live import LiveChannel, pump_background
 from lingchat.model_selection import picker, select_model
@@ -99,10 +99,9 @@ class WebSession:
         self.profile = profile
         self._base_dir = base_dir
         self._llm_factory = llm_factory
-        # Per-session mutable options never leak into another conversation.
-        # Copy only here, before Agent.from_profile injects live non-copyable
-        # skill state into this dict.
+        # Keep session grants, but give each agent its own runtime state.
         self._tool_options = copy.deepcopy(profile.tool_options)
+        self._tool_options.setdefault("run_shell", {})
         self._store = store
         self._session_id = session_id
         self.agent = self._build_agent()
@@ -134,7 +133,7 @@ class WebSession:
             self.profile,
             confirm=self.confirm,
             base_dir=self._base_dir,
-            tool_options=self._tool_options,
+            tool_options=dict(self._tool_options),
             llm=client,
             session_store=self._store,
             session_id=self._session_id,
@@ -411,8 +410,13 @@ class WebSession:
                 )
             await self._safe_send({"type": "turn_end"}, end_turn=True)
 
-    async def _edit_turn(self, seq: object, text: str) -> None:
+    async def _edit_turn(self, seq: object, text: object) -> None:
         """Rewind to a stored user message and regenerate from edited text."""
+        if not isinstance(text, str):
+            await self._safe_send(
+                {"type": "edit_rejected", "message": "text must be a string"}
+            )
+            return
         if getattr(self.agent, "session_command", lambda _: None)(text):
             await self._safe_send(
                 {
@@ -421,7 +425,7 @@ class WebSession:
                 }
             )
             return
-        if self._turn_task is not None and not self._turn_task.done():
+        if self.busy or self._closed or self._stopping:
             await self._safe_send(
                 {
                     "type": "edit_rejected",
@@ -439,41 +443,21 @@ class WebSession:
                 {"type": "edit_rejected", "message": "invalid message sequence"}
             )
             return
+        previous = self.agent
         try:
-            record = next(
-                (
-                    record
-                    for record in self._store.message_records(self._session_id)
-                    if record.seq == seq
+            self.agent, original = await rebuild_for_edit(
+                previous,
+                seq,
+                text,
+                lambda: self._build_agent(
+                    llm=previous.llm if self._llm_factory else None
                 ),
-                None,
             )
-            if record is None:
-                raise SessionError(f"no message {seq} in session {self._session_id!r}")
-            candidate = record.message
-            if candidate.role != "user" or candidate.name is not None:
-                raise SessionError("only an ordinary user message can be edited")
-            if not text.strip() and not candidate.attachments:
-                await self._safe_send(
-                    {
-                        "type": "edit_rejected",
-                        "message": "an edited message cannot be empty",
-                    }
-                )
-                return
-            original = self._store.rewind_to_user_message(self._session_id, seq)
-        except SessionError as exc:
+        except EditRejected as exc:
             await self._safe_send({"type": "edit_rejected", "message": str(exc)})
             return
-
-        # Recreate owned clients from the surviving selection. Only an injected
-        # client may be transferred across the old agent's aclose().
-        previous = self.agent
         self._idle.clear()
-        self.agent = self._build_agent(llm=previous.llm if self._llm_factory else None)
-        close = getattr(previous, "aclose", None)
-        if close is not None:
-            await close()
+        await close_replaced_agent(previous)
         incoming = UserInput(text=text, attachments=original.attachments)
         if self.spawn_turn(incoming):
             await self._safe_send({"type": "edit_accepted", "seq": seq, "text": text})
@@ -670,7 +654,7 @@ class WebSession:
             elif kind == "stop":
                 await self.stop_turn()
             elif kind == "edit":
-                await self._edit_turn(msg.get("seq"), str(msg.get("text", "")))
+                await self._edit_turn(msg.get("seq"), msg.get("text", ""))
             elif kind == "confirm_response":
                 raw_id = msg.get("id")
                 if raw_id is not None and not isinstance(raw_id, str):

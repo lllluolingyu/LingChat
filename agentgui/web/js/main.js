@@ -72,6 +72,7 @@ import {
   cancelPendingTools,
   removeStreamingMessage,
   setEditHandler,
+  settleEdit,
   setForkHandler,
   addTodoCard,
   todoCounts,
@@ -336,17 +337,18 @@ function handle(msg) {
       addNote("system", msg.reason || t("note.stopped"));
       break;
     case "edit_accepted":
+      settleEdit();
       delivery.receive(null, "sent");
       showTyping();
       break;
-    case "edit_rejected":
+    case "edit_rejected": {
       delivery.clear();
       hideTyping();
-      reloadTranscript({
-        kind: "error",
-        text: msg.message || t("note.edit_failed"),
-      });
+      const message = msg.message || t("note.edit_failed");
+      if (settleEdit(message)) setTurnActive(false);
+      else reloadTranscript({ kind: "error", text: message }); // Fork regeneration.
       break;
+    }
     case "stop_ignored":
       resetConfirms();
       hideTyping();

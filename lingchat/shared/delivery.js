@@ -63,6 +63,8 @@ export function createDelivery(t) {
   }
 
   function clear() {
+    // An inline edit borrows the saved message's receipt while submitting.
+    if (current?.row && current.id === null) paint(current.el, "sent");
     if (current && !current.row) current.el.remove();
     current = null;
   }

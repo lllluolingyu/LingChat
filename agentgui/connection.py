@@ -19,6 +19,7 @@ from lingcore.media_types import (
     TOTAL_ATTACHMENT_MAX_BYTES,
 )
 
+from lingchat.editing import EditRejected
 from lingchat.home import watch_inbox
 from lingchat.live import LiveChannel, pump_background
 from lingchat.model_selection import picker, select_model
@@ -47,6 +48,7 @@ class ChatConnection:
         self.session, self.store, self.backend = rec, store, backend
         self.channel = LiveChannel(ws)
         self.seq: int | None = None
+        self._live_edit: dict[str, Any] | None = None
         self.turn_task: asyncio.Task[None] | None = None
         self.pending: dict[str, asyncio.Future[Decision]] = {}
         self.requests: dict[str, ApprovalRequest] = {}
@@ -273,6 +275,8 @@ class ChatConnection:
         ).to_wire()
 
     def history(self) -> dict[str, Any]:
+        if self._live_edit is not None:
+            return self._live_edit
         self.flush()
         return {"turns": display_turns(self.store.turns(self.session.id))}
 
@@ -296,7 +300,7 @@ class ChatConnection:
         self,
         stream: AsyncIterator[Frame],
         *,
-        editing: bool = False,
+        edit_history: list[dict[str, Any]] | None = None,
         monitor: str | None = None,
     ) -> None:
         try:
@@ -306,18 +310,27 @@ class ChatConnection:
                         frame("monitor", text=monitor, history=self.channel.history)
                     )
                 async for outgoing in stream:
+                    if edit_history is not None and outgoing.type == "edit_accepted":
+                        self._live_edit = {"turns": edit_history}
+                        self.channel.begin(self._live_edit)
+                        edit_history = None
                     if outgoing.type in {"final", "error", "cancelled"}:
                         self.terminal = True
                     await self.send(outgoing, transcript=True)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            await self.send(
-                frame("edit_rejected" if editing else "error", message=str(exc)),
-                transcript=True,
-            )
+            if edit_history is not None:
+                # No turn began. Neither a rejection nor a fabricated timing
+                # frame belongs on the original user row or reconnect snapshot.
+                self.clock = None
+                message = str(exc) if isinstance(exc, EditRejected) else "Edit failed."
+                await self.send(frame("edit_rejected", message=message))
+            else:
+                await self.send(frame("error", message=str(exc)), transcript=True)
         finally:
-            if not self.stopping:
+            self._live_edit = None
+            if not self.stopping and edit_history is None:
                 await self.finish()
 
     async def stop(self) -> None:
@@ -418,14 +431,13 @@ class ChatConnection:
                     raise ValueError("this backend does not support edit/regenerate")
                 if type(seq) is not int or seq < 0:
                     raise ValueError("invalid message sequence")
-                existing = next(
-                    (t for t in self.store.turns(self.session.id) if t["seq"] == seq),
-                    None,
+                history = display_turns(
+                    [t for t in self.store.turns(self.session.id) if t["seq"] <= seq]
                 )
-                user = (
-                    next((f for f in existing["frames"] if f["type"] == "user"), None)
-                    if existing
-                    else None
+                if not history or history[-1]["seq"] != seq:
+                    raise ValueError("invalid message sequence")
+                user = next(
+                    (f for f in history[-1]["frames"] if f["type"] == "user"), None
                 )
                 if (
                     not user
@@ -433,14 +445,11 @@ class ChatConnection:
                     or (not text.strip() and not user.get("attachments"))
                 ):
                     raise ValueError("select a nonempty, ordinary user message to edit")
-                self.seq = seq
+                # Live replay owns the edited row until the native backend
+                # refreshes the display cache. Never append to the old row.
+                history[-1]["frames"] = [{**user, "text": text}]
+                self.seq = None
                 stream = self.backend.edit(seq, text)
-                history = display_turns(
-                    [t for t in self.store.turns(self.session.id) if t["seq"] <= seq]
-                )
-                for item in history[-1]["frames"]:
-                    if item["type"] == "user":
-                        item["text"] = text
             elif control:
                 # A session control has no native user or assistant row.
                 self.seq = None
@@ -507,14 +516,17 @@ class ChatConnection:
                     self.store.save(self.session)
                 stream = self.backend.run_turn(UserTurn(text, attachments, background))
                 history = display_turns(self.store.turns(self.session.id)[:-1])
-            self.channel.begin({"turns": history}, command=control)
+            if kind != "edit":
+                self.channel.begin({"turns": history}, command=control)
             self.terminal = False
             self.transient = []
             self.clock = None if control else TurnClock()
             self.idle.clear()
             self.turn_task = asyncio.create_task(
                 self.run(
-                    stream, editing=kind == "edit", monitor=text if background else None
+                    stream,
+                    edit_history=history if kind == "edit" else None,
+                    monitor=text if background else None,
                 )
             )
             self.turn_task.add_done_callback(self.mark_idle)

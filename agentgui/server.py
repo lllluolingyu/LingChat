@@ -279,7 +279,7 @@ def create_app(
         rec = get(sid)
         conn = attached.get(sid)
         if conn:
-            conn.flush()
+            return {**rec.to_wire(), **conn.history()}
         return {**rec.to_wire(), "turns": display_turns(store.turns(sid))}
 
     @app.patch("/api/sessions/{sid}", dependencies=[Depends(auth)])

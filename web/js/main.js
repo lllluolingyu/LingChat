@@ -60,6 +60,7 @@ import {
   cancelPendingTools,
   removeStreamingMessage,
   setEditHandler,
+  settleEdit,
   setForkHandler,
   addTodoCard,
   recordTiming,
@@ -318,17 +319,18 @@ function handle(msg) {
       }
       break;
     case "edit_accepted":
+      settleEdit();
       delivery.receive(null, "sent");
       showTyping();
       break;
-    case "edit_rejected":
+    case "edit_rejected": {
       delivery.clear();
       hideTyping();
-      reloadTranscript({
-        kind: "error",
-        text: msg.message || "The message could not be edited.",
-      });
+      const message = msg.message || "The message could not be edited.";
+      if (settleEdit(message)) setTurnActive(false);
+      else reloadTranscript({ kind: "error", text: message }); // Fork regeneration.
       break;
+    }
     case "stop_ignored":
       resetConfirms();
       hideTyping();
