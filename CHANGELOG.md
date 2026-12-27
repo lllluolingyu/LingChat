@@ -5,6 +5,12 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+### Changed
+
+- AgentGUI labels the stock Coding profile by its purpose. The active
+  provider and reasoning effort appear in the chat's model controls.
+  Existing catalog IDs and custom labels stay unchanged.
+
 ## [0.8.1] - 2026-12-27
 
 ### Added

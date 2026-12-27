@@ -226,15 +226,20 @@ chat.example.net {
 
 ## 2. Start LingChat on the computer
 
-Configure Daily on the computer with either an API key or Sign in with ChatGPT.
-For the latter, run `uv run lingcore siwc login` and `uv run lingcore siwc models`,
-then set `LINGCORE_DAILY_BACKEND=openai-siwc`, `LINGCORE_SIWC_MODEL` and
-`LINGCORE_REASONING_EFFORT` in the Daily profile's `.env`.
+Choose the [profile and model on the computer](../README.md#choose-a-lingcore-profile).
+Daily's default `openai` option uses DeepSeek. Supply `DEEPSEEK_API_KEY`
+in the server environment or `../profiles/daily/.env`. For ChatGPT, run
+`uv run lingcore siwc login` and `uv run lingcore siwc models`, then set
+`LINGCORE_DAILY_BACKEND=openai-siwc` in that profile's `.env`.
+`LINGCORE_SIWC_MODEL` and `LINGCORE_REASONING_EFFORT` are optional overrides.
+Keep model credentials on the computer. The phone shows the choices
+offered by the running profile.
 From the LingChat repository inside a matching LingCore checkout, replace
 the example IP with your computer's Wi-Fi or Tailscale address and run
 
 ```sh
 uv sync
+uv run lingcore doctor -p ../profiles/daily
 uv run lingchat --home -p ../profiles/daily --mobile-wifi 192.168.1.20
 ```
 

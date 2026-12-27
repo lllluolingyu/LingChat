@@ -140,10 +140,7 @@ const STRINGS = {
   "backend.claude": { en: "Claude Code", zh: "Claude Code" },
   "backend.codex": { en: "Codex", zh: "Codex" },
   "backend.agy": { en: "Antigravity CLI", zh: "Antigravity CLI" },
-  "backend.lingcore": {
-    en: "LingCore · cost-effective",
-    zh: "LingCore · 经济型",
-  },
+  "backend.lingcore": { en: "LingCore", zh: "LingCore" },
 
   // --- session list ---------------------------------------------------------
   "sessions.empty": { en: "No conversations yet", zh: "还没有对话" },

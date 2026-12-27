@@ -2,6 +2,9 @@
 
 A browser front-end for [LingCore](https://github.com/lllluolingyu/LingCore) agents.
 
+Start with [installation](#install-and-run), then
+[choose a profile and its starting model](#choose-a-lingcore-profile).
+
 LingChat is a **separate front-end project**: it imports `lingcore` as a library
 and bridges the agent's `AgentEvent` stream — and its shell-confirmation
 round-trip — over a WebSocket. The core stays frontend-agnostic; this lives
@@ -49,9 +52,52 @@ for the few surfaces that genuinely float over the transcript. The ladder is
 documented at the top of `agentgui/web/style.css`; read it before giving a
 component a fill, a border or a shadow it does not already have.
 
+## Choose a LingCore profile
+
+The LingCore profile on the computer controls the tools, model choices
+and credentials. Supply `DEEPSEEK_API_KEY` for Daily's default `openai` choice, or
+[sign in with ChatGPT](#sign-in-with-chatgpt-through-lingcore) and set
+`LINGCORE_DAILY_BACKEND=openai-siwc`. Put settings in the private `.env`
+beside the selected profile's `config.yaml` or export them in the server
+environment. A bare name in a copied `.env.example` preserves a shell export.
+Keep credentials on the computer.
+
+In a checkout, run these commands from `LingCore/LingChat`. For an
+installed package, use the path printed by `lingcore profile init` and
+omit `uv run`.
+
+```sh
+uv run lingcore doctor -p ../profiles/daily
+uv run lingchat -p ../profiles/daily
+```
+
+The current [LingCore templates](https://github.com/lllluolingyu/LingCore/blob/main/docs/model-selection.md#choose-a-starting-model)
+also include Coding, Frontend, Teaching and Emotional support. Each of
+these starts with `gpt` and offers `deepseek`. Team runs as a separate
+ticket service. The v0.8.1 templates for Frontend, Teaching and Team
+still have a single model. Check the aliases reported by `doctor` and
+[update an existing profile](https://github.com/lllluolingyu/LingCore/blob/main/docs/profiles.md#update-a-profile-copy)
+if needed.
+
+For example, to check a web project using Frontend and its browser tools,
+install Playwright in the same environment as the server.
+
+```sh
+uv sync --group browser
+uv run --group browser playwright install chromium
+uv run --group browser lingcore doctor -p ../profiles/frontend
+uv run --group browser lingchat -p ../profiles/frontend -w /path/to/web-app
+```
+
+For DeepSeek, set `LINGCORE_FRONTEND_BACKEND=deepseek` and supply
+`DEEPSEEK_API_KEY` for Frontend. Review the
+[sandbox and browser setup](https://github.com/lllluolingyu/LingCore/blob/main/docs/frontend.md)
+before serving a workspace.
+
 ## Daily home
 
-From this directory, run `uv run lingchat --home -p ../profiles/daily` to host
+After [configuring Daily](#choose-a-lingcore-profile), run
+`uv run lingchat --home -p ../profiles/daily` to host
 the browser, CLI socket and scheduler together. The printed URL opens the
 authenticated owner's browser end. A terminal can join the same service with
 `lingcore home chat -p ../profiles/daily`. Supply `--lark-config PATH` or
@@ -120,6 +166,20 @@ enable it. The multi-backend implementation lives under `agentgui/`, its
 browser assets under `agentgui/web/`, and its adapter tests under
 `tests/test_agentgui_*.py` and `tests/agentgui_fakes/`.
 
+The stock LingCore entries point to Coding, Daily and Emotional support
+under `~/LingCore/profiles`. For another location, edit the corresponding
+`profile` paths. To add Teaching, configure
+[Canvas](https://github.com/lllluolingyu/LingCore/blob/main/docs/skills.md#canvas-and-the-teaching-profile)
+and append a profile entry to `models.toml`.
+
+```toml
+[[model]]
+id = "lingcore-teaching"
+backend = "lingcore"
+profile = "~/LingCore/profiles/teaching"
+label = "LingCore · Teaching"
+```
+
 ### Switch models within a LingCore chat
 
 Both browser UIs and [LingChat Mobile](mobile/README.md#switch-models-and-reasoning-effort)
@@ -132,18 +192,22 @@ profile memory to another provider. Each saved chat remembers its model
 and the last effort used for each model. A separate chat starts with
 `llm.select`.
 
-A profile can reference complete model files from
-`~/.config/lingcore/models/` or use bundled definitions. For example,
-`shared/review` reads `review.yaml` and requires the file to declare a
-`high` effort option in this example.
+The AgentGUI catalog points to a profile. Its `config.yaml` supplies the
+choices for the conversation. A custom profile can offer the two bundled
+models with this block.
 
 ```yaml
 llm:
-  select: chat
+  select: ${MY_CHAT_BACKEND:-gpt}
   options:
-    chat: {ref: builtin/chatgpt}
-    review: {ref: shared/review, effort: high}
+    gpt: {ref: builtin/chatgpt}
+    deepseek: {ref: builtin/deepseek}
 ```
+
+To reuse a custom endpoint, see
+[shared model files](https://github.com/lllluolingyu/LingCore/blob/main/docs/model-selection.md#define-one-model-for-multiple-profiles).
+Check the configuration with `lingcore doctor -p path/to/profile` and
+restart the server after changing profile settings.
 
 To run the emotional support profile, use
 `uv run lingchat -p ../profiles/psycho` or choose **LingCore · Emotional support**
@@ -169,26 +233,16 @@ lingcore siwc login
 lingcore siwc models
 ```
 
-Set the LingCore profile's `llm` section to use a slug from that list:
+Set `LINGCORE_SIWC_MODEL` in the profile's private `.env` if you need
+a different slug. For Daily, select ChatGPT as follows.
 
-```yaml
-llm:
-  backend: openai-siwc
-  model: replace-with-a-listed-model-slug
+```dotenv
+LINGCORE_DAILY_BACKEND=openai-siwc
 ```
 
-The legacy LingChat UI can serve that profile with
-`uv run lingchat --profile /absolute/path/to/profile.yaml`. In AgentGUI, add a
-LingCore profile entry to `~/.config/agentgui/models.toml` and select it in
-**New chat**:
-
-```toml
-[[model]]
-id = "chatgpt-siwc"
-backend = "lingcore"
-profile = "/absolute/path/to/profile.yaml"
-label = "ChatGPT · LingCore"
-```
+Keep the profile's model options intact so you can switch between turns.
+Run `lingcore doctor -p /path/to/profile` under the same user account as
+LingChat. In a checkout prefix these commands with `uv run`.
 
 AgentGUI's installation checks inspect the saved SIWC account and plan-use
 permission locally. They do not refresh tokens or send credentials to the
@@ -262,7 +316,10 @@ the database to schema v5, which older versions cannot open.
 
 ```bash
 pip install lingchat
-lingchat --profile /path/to/profile
+lingcore profile init daily --destination ./my-daily
+# Configure the selected model in my-daily/.env or the shell.
+lingcore doctor -p ./my-daily
+lingchat --profile ./my-daily
 ```
 
 For source development, the uv configuration intentionally uses a sibling
@@ -273,7 +330,9 @@ git clone https://github.com/lllluolingyu/LingCore.git
 git clone https://github.com/lllluolingyu/LingChat.git LingCore/LingChat
 cd LingCore/LingChat
 uv sync
-uv run lingchat -p ../profiles/daily      # serve a profile (choose it explicitly)
+# Configure Daily in ../profiles/daily/.env or the shell.
+uv run lingcore doctor -p ../profiles/daily
+uv run lingchat -p ../profiles/daily
 # then open the printed http://127.0.0.1:8000/?token=... URL
 ```
 

@@ -57,7 +57,7 @@ label = "LingCore · Daily"
 )
 
 
-DEFAULT_CATALOG = (
+_CATALOG_WITH_PSYCHO = (
     _CATALOG_WITH_DAILY
     + """
 [[model]]
@@ -66,6 +66,11 @@ backend = "lingcore"
 profile = "~/LingCore/profiles/psycho"
 label = "LingCore · Emotional support"
 """
+)
+
+# The profile can switch providers. Keep the existing id for saved chats.
+DEFAULT_CATALOG = _CATALOG_WITH_PSYCHO.replace(
+    "LingCore · cost-effective", "LingCore · Coding"
 )
 
 
@@ -116,6 +121,7 @@ class Catalog:
             _ORIGINAL_CATALOG,
             _CATALOG_WITH_AGY,
             _CATALOG_WITH_DAILY,
+            _CATALOG_WITH_PSYCHO,
         }:
             content = DEFAULT_CATALOG
         return cls.parse(content, target.parent)

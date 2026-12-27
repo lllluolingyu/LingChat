@@ -2,7 +2,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from agentgui.catalog import _ORIGINAL_CATALOG, Catalog, ModelEntry, config_path
+import pytest
+
+from agentgui.catalog import (
+    _CATALOG_WITH_PSYCHO,
+    _ORIGINAL_CATALOG,
+    Catalog,
+    ModelEntry,
+    config_path,
+)
 from agentgui.store import Store
 
 
@@ -14,6 +22,21 @@ def test_default_catalog_has_explicit_backends(tmp_path: Path):
         "agy",
         "lingcore",
     }
+
+
+def test_coding_profile_label_follows_stock_catalog_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    path = config_path()
+    assert Catalog.load().entries["cheap-deepseek"].label == "LingCore · Coding"
+    path.write_text(_CATALOG_WITH_PSYCHO)
+    coding = Catalog.load().entries["cheap-deepseek"]
+    assert coding.label == "LingCore · Coding"
+    assert Path(coding.options["profile"]).name == "coding"
+    assert path.read_text() == _CATALOG_WITH_PSYCHO
+    path.write_text(_CATALOG_WITH_PSYCHO.replace("cost-effective", "Private"))
+    assert Catalog.load().entries["cheap-deepseek"].label == "LingCore · Private"
 
 
 def test_existing_default_catalog_gets_agy_but_custom_catalogs_stay_explicit(
