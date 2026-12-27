@@ -101,6 +101,22 @@ before serving a workspace.
 
 ## Daily home
 
+To keep Daily running after closing the terminal, use the
+[Home service manager](docs/home-service.md) on macOS or Linux. In a
+LingChat checkout, run these commands after configuring Daily. Include
+your existing mobile flags on the install command to keep phone access.
+
+```sh
+uv run lingchat service install -p ../profiles/daily
+uv run lingchat service status
+uv run lingchat service open
+```
+
+Use **Home health** in the browser sidebar or **Device → Home health**
+on a paired phone to check scheduler freshness, delivery issues, storage,
+model setup and the mobile relay. To move an existing foreground process,
+[stage the configuration first](docs/home-service.md#move-a-running-home).
+
 After [configuring Daily](#choose-a-lingcore-profile), run
 `uv run lingchat --home -p ../profiles/daily` to host
 the browser, CLI socket and scheduler together. The printed URL opens the
@@ -319,11 +335,11 @@ UIs share the accounting and rendering (`lingchat/shared/usage.js`,
 
 ## Install and run
 
-LingChat 0.8.2 requires Python 3.11 or newer and `lingcore>=0.8.2,<0.9.0`
-for model readiness checks and recovery. A packaged installation
+LingChat 0.8.3 requires Python 3.11 or newer and `lingcore>=0.8.3,<0.9.0`
+for read-only health checks and graceful Home shutdown. A packaged installation
 resolves the compatible core automatically.
 
-Close all frontends before upgrading a shared profile. LingCore 0.8.2
+Close all frontends before upgrading a shared profile. LingCore 0.8.3
 uses the same session schema as 0.8.0. Upgrading from 0.7.x migrates
 the database to schema v5, which older versions cannot open.
 

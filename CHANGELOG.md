@@ -5,6 +5,26 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-28
+
+### Added
+
+- [Manage Home](docs/home-service.md) with `lingchat service` on macOS
+  and Linux. Enable startup at login, recover from unexpected exits,
+  inspect rotating logs and open the local browser with a one-use link.
+- [Check Home health](docs/home-service.md#read-the-health-report) in the
+  browser, on a paired phone or with `lingchat service status --json`.
+  See scheduler freshness, notification failures, relay connectivity,
+  database access and default model readiness.
+- Managed restarts wait for active browser, phone and terminal turns
+  and scheduled deliveries, including pending approvals.
+
+### Changed
+
+- LingChat requires LingCore 0.8.3 or later in the 0.8 series. Existing
+  conversations and device grants stay in place when moving a running
+  Home to the same account and mobile endpoint.
+
 ## [0.8.2] - 2026-12-28
 
 ### Added
@@ -526,7 +546,8 @@ Notable user-facing LingChat changes are documented here. The project follows
 - The initial untagged browser frontend streamed LingCore responses over
   WebSocket and prompted for tool confirmation.
 
-[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.8.3...HEAD
+[0.8.3]: https://github.com/lllluolingyu/LingChat/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/lllluolingyu/LingChat/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/lllluolingyu/LingChat/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/lllluolingyu/LingChat/compare/v0.7.5...v0.8.0
