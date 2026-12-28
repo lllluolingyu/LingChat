@@ -213,6 +213,14 @@ profile memory to another provider. Each saved chat remembers its model
 and the last effort used for each model. A separate chat starts with
 `llm.select`.
 
+**If you see Confirm where to send this chat**, the previous model
+destination is unknown or has changed. This can happen the first time
+you reopen an older chat, even if the profile has only one model.
+Check the model and provider settings on your computer before approving.
+The browser and paired phone wait for your decision. **Try again** checks
+the configuration without granting permission. Closing the chat leaves
+its saved history and selection unchanged.
+
 **If a chat opens on Set up a model**, review the listed choices. For
 example, Daily's `openai` alias normally points to `deepseek-flash`.
 Check the model ID before confirming. A configured choice has passed local
@@ -591,8 +599,10 @@ Confirm frames carry the shell `runner` and, only for an eligible in-flight
 from its stored command and ignores any client-supplied pattern.
 
 If model setup blocks startup, the server sends `model_setup` before
-`hello` and keeps the socket open. The frame contains `session`, `choices`
-and `has_history`. Desktop viewers receive a local hint and phones receive
+`hello` and keeps the socket open. The frame contains `session`, `choices`,
+`has_history` and `requires_consent`. When `requires_consent` is true, ask
+the user to approve sharing the saved conversation even if only one model
+is available. Desktop viewers receive a local hint and phones receive
 `profile_id`. Check the paired profile before showing any controls. Send
 `{type:"retry_setup"}` to check again, or after confirmation send
 `{type:"select_model", name, confirm_history:true}` for a ready alias.

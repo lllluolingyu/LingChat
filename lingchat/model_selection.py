@@ -14,13 +14,7 @@ from lingcore.model_readiness import (
     ModelReadiness,
     ModelStart,
     ModelUnavailable,
-    model_readiness,
 )
-
-
-def start_options(name: str | None) -> ModelStart:
-    # Only choose_start can supply a name, after checking explicit consent.
-    return ModelStart(name, confirm_history=name is not None)
 
 
 def _options(results: Iterable[ModelReadiness]) -> list[dict[str, Any]]:
@@ -38,25 +32,34 @@ def _options(results: Iterable[ModelReadiness]) -> list[dict[str, Any]]:
 
 async def choose_start(
     ws: WebSocket, session: str, profile: AgentProfile, error: ConfigError
-) -> str | None:
+) -> ModelStart | None:
     """Wait for an explicit setup action, without allocating a live Agent."""
     mobile = getattr(ws.state, "mobile", False)
     choices: list[dict[str, Any]] = []
     local: dict[str, str] = {}
     hint = "Check the profile with lingcore doctor and restart the server."
     history = False
+    consent = False
+    allowed: dict[str, ModelReadiness] = {}
     if isinstance(error, ModelUnavailable):
-        items = await asyncio.to_thread(model_readiness, profile)
+        items = await asyncio.to_thread(error.choices, profile)
+        consent = error.requires_consent
         choices = _options(items)
         for item in items:
-            if item.name == error.name:
+            if item.ready and (consent or item.name != error.name):
+                allowed[item.name] = item
+            if not consent and item.name == error.name:
                 local["unavailable"] = item.name
                 if item.key_env:
                     local["key_env"] = item.key_env
         history = error.history
         hint = str(error)
         for choice in choices:
-            if choice["name"] == error.name and choice["status"] == "ready":
+            if (
+                not consent
+                and choice["name"] == error.name
+                and choice["status"] == "ready"
+            ):
                 # A saved alias may have been repointed. The replacement
                 # still has to pass Core's destination check under its lease.
                 choice["status"] = "changed"
@@ -65,12 +68,12 @@ async def choose_start(
         "session": session,
         "choices": choices,
         "has_history": history,
+        "requires_consent": consent,
     }
     if mobile:
         frame["profile_id"] = getattr(ws.state, "mobile_profile_id", None)
     else:
         frame.update(local, hint=hint)
-    allowed = {item["name"] for item in choices if item["status"] == "ready"}
     while not getattr(ws.state, "revoked", False):
         await ws.send_json(frame)
         try:
@@ -90,7 +93,7 @@ async def choose_start(
             and isinstance(msg.get("name"), str)
             and msg["name"] in allowed
         ):
-            return str(msg["name"])
+            return allowed[msg["name"]].confirmed_start()
         frame["rejected"] = True
     raise WebSocketDisconnect(4401)
 

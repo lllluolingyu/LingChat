@@ -5,6 +5,13 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+### Fixed
+
+- LingChat, AgentGUI and paired phones ask before sharing a saved LingCore
+  conversation when its model destination is unknown or has changed.
+  Retrying setup or closing the prompt leaves the chat unchanged.
+  Update LingCore and LingChat together for this protection.
+
 ## [0.8.3] - 2026-12-28
 
 ### Added

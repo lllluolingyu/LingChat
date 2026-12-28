@@ -244,6 +244,7 @@ export type Frame = {
   queued_steer?: { client_id: string; text: string };
   choices?: unknown;
   has_history?: boolean;
+  requires_consent?: boolean;
   picker?: unknown;
   error?: string | null;
   seq?: number;
@@ -269,7 +270,7 @@ export type Frame = {
 export type Chat = {
   canSteer?: boolean;
   turnId?: string;
-  setup?: { choices: ModelOption[]; history: boolean };
+  setup?: { choices: ModelOption[]; history: boolean; requiresConsent: boolean };
   picker?: ModelPicker;
   switching: boolean;
   modelError?: string;
@@ -346,7 +347,11 @@ export function reduce(chat: Chat, f: Frame): Chat {
     case 'model_setup':
       return {
         ...empty,
-        setup: { choices: readChoices(f.choices), history: f.has_history === true },
+        setup: {
+          choices: readChoices(f.choices),
+          history: f.has_history === true,
+          requiresConsent: f.requires_consent === true,
+        },
       };
     case 'hello':
       return {

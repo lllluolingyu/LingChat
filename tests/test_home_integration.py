@@ -162,6 +162,19 @@ def test_external_session_can_be_forked_in_both_browsers(tmp_path):
             with client.websocket_connect(
                 f"/ws?session={fork['id']}&token=secret"
             ) as ws:
+                setup = ws.receive_json()
+                assert setup["type"] == "model_setup" and setup["requires_consent"]
+                assert len(setup["choices"]) == 1
+                choice = setup["choices"][0]
+                assert choice["backend"] == "injected" and choice["status"] == "ready"
+                assert "trip" not in json.dumps(setup)
+                ws.send_json(
+                    {
+                        "type": "select_model",
+                        "name": choice["name"],
+                        "confirm_history": True,
+                    }
+                )
                 assert ws.receive_json()["history"]["messages"][0]["text"] == "trip"
         entry = ModelEntry("daily", "Daily", "lingcore", options={"profile": str(root)})
         app = create_gui(

@@ -30,6 +30,7 @@ from lingcore.media_types import (
     TOTAL_ATTACHMENT_MAX_BYTES,
 )
 from lingcore.message import UserInput
+from lingcore.model_readiness import ModelStart
 from lingcore.plugins.commands import CommandCatalog
 from lingcore.sessions import SessionStore
 from lingcore.tools.builtin.shell import allowlist_pattern_for
@@ -38,7 +39,7 @@ from lingchat.editing import EditRejected, close_replaced_agent, rebuild_for_edi
 from lingchat.home import watch_inbox
 from lingchat.inputs import accept_user
 from lingchat.live import LiveChannel, pump_background
-from lingchat.model_selection import picker, select_model, start_options
+from lingchat.model_selection import picker, select_model
 from lingchat.protocol import (
     _attachment_payloads,
     _event_to_msg,
@@ -94,7 +95,7 @@ class WebSession:
         llm_factory: LLMFactory | None = None,
         store: SessionStore | None = None,
         session_id: str | None = None,
-        start_model: str | None = None,
+        start_model: ModelStart | None = None,
         paused: Callable[[], bool] | None = None,
     ) -> None:
         self.channel = LiveChannel(ws)
@@ -130,7 +131,9 @@ class WebSession:
         self._idle.set()
         self._background_task: asyncio.Task[None] | None = None
 
-    def _build_agent(self, *, llm: Any = None, start_model: str | None = None) -> Agent:
+    def _build_agent(
+        self, *, llm: Any = None, start_model: ModelStart | None = None
+    ) -> Agent:
         client = llm
         if client is None and self._llm_factory is not None:
             client = self._llm_factory()
@@ -142,7 +145,7 @@ class WebSession:
             llm=client,
             session_store=self._store,
             session_id=self._session_id,
-            model_start=start_options(start_model),
+            model_start=start_model or ModelStart(),
         )
         agent.background.enabled = True
         agent.tool_ctx.supports_async_confirm = True

@@ -16,7 +16,7 @@ export function ModelSetup({
   start,
   pending,
 }: {
-  setup: { choices: ModelOption[]; history: boolean };
+  setup: { choices: ModelOption[]; history: boolean; requiresConsent: boolean };
   start: (name?: string) => void;
   pending: boolean;
 }) {
@@ -25,7 +25,17 @@ export function ModelSetup({
   useEffect(() => setRequested(undefined), [setup]);
   return (
     <View style={styles.confirm}>
-      <Text style={S.h2}>The selected model is unavailable</Text>
+      <Text style={S.h2}>
+        {setup.requiresConsent
+          ? 'Confirm where to send this chat'
+          : 'The selected model is unavailable'}
+      </Text>
+      {setup.requiresConsent && (
+        <Text style={S.body}>
+          The previous destination is unknown or has changed. Review the model before sharing this
+          conversation.
+        </Text>
+      )}
       {setup.history && <Text style={S.body}>Your saved chat is unchanged.</Text>}
       {setup.choices.map((item) =>
         item.status === 'ready' ? (

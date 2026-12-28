@@ -72,10 +72,14 @@ async def check_models(page: Page, hello: dict[str, Any]) -> None:
         "hint": "Set EXAMPLE_API_KEY",
         "has_history": True,
     }
-    await page.evaluate("data => __emit(data)", setup)
+    await page.evaluate("data => __emit(data)", dict(setup, requires_consent=True))
     panel = page.locator("#model-setup")
     assert await panel.is_visible() and not await model.is_visible()
-    assert "EXAMPLE_API_KEY" in await panel.inner_text()
+    chinese = await page.evaluate("document.documentElement.lang.startsWith('zh')")
+    assert await panel.locator("h2").inner_text() == (
+        "确认向哪个模型发送此对话" if chinese else "Confirm where to send this chat"
+    )
+    assert "EXAMPLE_API_KEY" not in await panel.inner_text()
     assert await panel.locator("button").nth(1).is_disabled()
     before = await page.evaluate("__sent.length")
     page.once("dialog", lambda dialog: dialog.dismiss())
@@ -85,6 +89,7 @@ async def check_models(page: Page, hello: dict[str, Any]) -> None:
     assert await page.evaluate("__sent.at(-1)") == {"type": "retry_setup"}
     assert await panel.locator(".retry-setup").is_disabled()
     await page.evaluate("data => __emit(data)", setup)
+    assert "EXAMPLE_API_KEY" in await panel.inner_text()
     page.once("dialog", lambda dialog: dialog.accept())
     await panel.locator("button").first.click()
     assert await page.evaluate("__sent.at(-1)") == {

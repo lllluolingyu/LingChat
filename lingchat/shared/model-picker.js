@@ -13,6 +13,10 @@ function statusLabel(status) {
 }
 
 function setupHint(setup) {
+  if (setup.requires_consent) return tr(
+    "The previous destination is unknown or has changed. Review the model before sharing this conversation.",
+    "之前的模型服务地址未知或已更改。请在共享此对话前确认模型。",
+  );
   if (!zh()) return setup.hint || "Check the profile on your computer.";
   if (setup.key_env) return "请设置 " + setup.key_env + "。配置目录的 .env 文件优先于系统环境变量，空值也会覆盖系统设置。";
   const problem = setup.choices.find((item) => item.name === setup.unavailable);
@@ -60,7 +64,9 @@ export function createModelPicker({ send, onChange, onError }) {
   let disabled = true;
 
   function renderSetup() {
-    const heading = element("h2", tr("Set up a model", "配置模型"));
+    const heading = element("h2", setup.requires_consent
+      ? tr("Confirm where to send this chat", "确认向哪个模型发送此对话")
+      : tr("Set up a model", "配置模型"));
     heading.id = "setup-heading";
     heading.tabIndex = -1;
     panel.replaceChildren(heading);

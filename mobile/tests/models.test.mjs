@@ -183,6 +183,17 @@ test('setup only accepts display-safe choices, and a new hello leaves setup', ()
   ];
   const setup = reduce(empty, { type: 'model_setup', choices, has_history: true });
   assert.equal(setup.setup.history, true);
+  assert.equal(setup.setup.requiresConsent, false);
+  const consent = reduce(empty, {
+    type: 'model_setup',
+    choices,
+    has_history: true,
+    requires_consent: true,
+    history: { messages: [{ text: 'saved message' }] },
+  });
+  assert.equal(consent.setup.requiresConsent, true);
+  assert.ok(!JSON.stringify(consent).includes('saved message'));
+  assert.equal(reduce(consent, hello).setup, undefined);
   assert.equal(setup.setup.choices[0].status, 'missing_key');
   assert.equal(destination(setup.setup.choices[0]), 'quick · fast-chat · openai');
   const path = reduce(empty, {
