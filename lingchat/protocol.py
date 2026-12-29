@@ -6,7 +6,11 @@ from dataclasses import asdict
 from typing import Any
 from urllib.parse import quote
 
-from lingcore.errors import INCOMPLETE_FINISH_REASONS, incomplete_response_message
+from lingcore.errors import (
+    INCOMPLETE_FINISH_REASONS,
+    ToolError,
+    incomplete_response_message,
+)
 from lingcore.events import (
     AgentEvent,
     Compacted,
@@ -65,8 +69,10 @@ def _validate_attachments(raw: object) -> list[Attachment]:
     for item in raw:
         try:
             out.append(attachment_from_wire(item))
-        except Exception as e:
+        except ToolError as e:
             raise ValueError(str(e)) from None
+        except Exception:
+            raise ValueError("Could not read this attachment.") from None
     return out
 
 

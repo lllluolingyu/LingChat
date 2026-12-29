@@ -71,6 +71,11 @@ message supports up to eight items, 5 MiB per supported image and 10 MiB
 total, leaving room for encoding on the encrypted connection. The computer
 stores uploads in the profile workspace. The profile determines which
 formats the model can read. History sync returns attachment names and sizes.
+The app keeps pending drafts while you switch chats. It cleans up its own
+temporary copies after removal, rejection during preparation or confirmed
+delivery, and sweeps leftover draft files on startup. Your original files
+stay in place. Live and replayed tool cards show names and status.
+Approvals still show the requested action and execution boundary.
 
 Tap **Copy** below a message to copy its original text, including Markdown.
 Tap **Fork** below a completed assistant reply to open a separate chat with
@@ -211,17 +216,19 @@ away networks. The phone must be able to reach TCP port 8765 there.
 No domain, certificate or reverse proxy is required in this mode.
 LingChat opens a separate mobile listener on the specified address.
 The desktop UI and pairing controls stay on loopback. The QR code pins
-the server public key. The app completes a
-[Noise IK](https://noiseprotocol.org/noise.html) handshake before sending
-any requests or credentials. Only encrypted mobile messages travel over
-the WebSocket. The server accepts RFC 1918 addresses and 100.64.0.0/10.
+the computer's X25519 key and ML-DSA-65 signing key fingerprint. The
+hybrid Noise channel also uses an ephemeral ML-KEM-768 key. The app
+finishes the handshake before sending any requests or credentials.
+**Update the computer first.** Existing pairings learn the new pin through
+the previously trusted connection. See [mobile security and upgrades](../docs/mobile-security.md)
+for how to verify both pins through a fresh QR scan. The server accepts RFC 1918 addresses and 100.64.0.0/10.
 Do not forward the port to the internet.
 
 ### Self-hosted relay for internet access
 
 Follow the [public IPv4 or domain setup guide](../docs/relay.md) to run
 the built-in relay on a VPS. Both the phone and computer connect outbound
-over WSS. The phone pins the home computer's public key and uses the same
+over WSS. The phone pins the home computer's keys and uses the same
 encrypted protocol as direct Wi-Fi. Pair again when changing modes.
 
 ### Private HTTPS proxy
@@ -366,13 +373,15 @@ Approval pairs this phone with this computer at this mobile address for **90 day
 The phone can use the history and tools of **any profile you serve there**.
 Each profile controls its own tool permissions. A shell-enabled profile can run
 commands on your computer. Review **Devices** and revoke unwanted phones before
-switching to a more powerful profile. Action confirmations still apply individually.
+switching to a more powerful profile. The desktop sidebar shows the number
+of active phones and the next expiry. Mobile approvals apply once. A mobile
+turn cannot reuse a desktop command grant.
 
 The phone saves its bearer credential in
 [Expo SecureStore](https://docs.expo.dev/versions/latest/sdk/securestore/).
 The server stores its hash and device metadata under
 `~/.local/state/lingchat/`, outside the agent workspace. Direct and relay modes keep
-the server's private key in that same private database. Credentials travel
+the server's private keys in that same private database. Credentials travel
 inside encrypted Noise messages in direct and relay modes or in Authorization headers
 over HTTPS and WSS in proxy mode. Treat them as private like any
 [bearer token](https://www.rfc-editor.org/rfc/rfc6750.html).

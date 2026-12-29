@@ -8,9 +8,9 @@ import sys
 
 for line in sys.stdin:
     message = json.loads(line)
-    if os.environ.get("FAKE_CODEX_LOG"):
-        with open(os.environ["FAKE_CODEX_LOG"], "a") as out:
-            out.write(line)
+    assert "LINGCHAT_PRIVATE_MARKER" not in os.environ
+    with open("codex.jsonl", "a") as out:
+        out.write(line)
     if "id" not in message:
         continue
     method = message.get("method")

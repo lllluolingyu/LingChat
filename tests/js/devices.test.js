@@ -100,3 +100,14 @@ test("remote pages and rejected management requests cannot offer pairing", async
   assert.equal(elements["device-start"].hidden, true);
   assert.match(elements["pair-status"].textContent, /Reopen LingChat/);
 });
+test("the sidebar displays counts and next expiry without polling or identifying phones", () => {
+  const { calls, elements } = setup("localhost", {
+    enabled: true, devices_enabled: true, device_summary: { count: 2, next_expiry: 1900000000 },
+  });
+  assert.equal(elements["device-summary"].hidden, false);
+  assert.match(elements["device-summary"].textContent, /^2 active · Next expiry .+/);
+  assert.deepEqual(calls, []);
+  const external = setup("external.invalid", {enabled:true, devices_enabled:true,
+    device_summary: {count: 3, next_expiry: 1900000000}});
+  assert.equal(external.elements["device-summary"], undefined);
+});

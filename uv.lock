@@ -974,7 +974,7 @@ wheels = [
 
 [[package]]
 name = "lingchat"
-version = "0.8.3"
+version = "0.8.4"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
@@ -1009,7 +1009,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "claude-agent-sdk", marker = "extra == 'claude'", specifier = "==0.2.159" },
-    { name = "cryptography", specifier = ">=42" },
+    { name = "cryptography", specifier = "==50.0.1" },
     { name = "fastapi", specifier = "==0.139.2" },
     { name = "lingcore", editable = "../" },
     { name = "noiseprotocol", specifier = "==0.3.1" },

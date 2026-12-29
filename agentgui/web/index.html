@@ -46,8 +46,10 @@
     </button>
 
     <details id="home-inbox" hidden><summary data-i18n="app.home_inbox">家庭助理收件箱</summary><output></output><ol></ol></details>
+    <p id="temporary-history" role="status" hidden data-i18n="sessions.temporary">本地界面记录仅在本次服务运行期间保留。工作区和后端记录单独保存。</p>
     <nav id="session-list" data-i18n-aria-label="app.stored_sessions" aria-label="已存对话"></nav>
 
+    <button type="button" id="clear-grants" class="btn" hidden></button>
     <div class="sidebar-foot">
       <button id="doctor-open" class="btn" data-i18n="app.doctor">安装检查</button>
       <button id="theme-toggle" class="theme-toggle" data-i18n-title="app.theme_toggle" title="切换主题">

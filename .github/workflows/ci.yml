@@ -74,9 +74,21 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: mobile
+        working-directory: LingCore/LingChat/mobile
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Check out LingCore main
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: lllluolingyu/LingCore
+          ref: main
+          path: LingCore
+      - name: Check out LingChat
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: LingCore/LingChat
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          enable-cache: true
       - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
         with:
           node-version: "24"
@@ -84,6 +96,11 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Check the mobile client against the Python host
+        working-directory: LingCore/LingChat
+        run: |
+          uv sync --python 3.13
+          uv run --locked pytest -q tests/test_hybrid.py
 
   browser:
     name: JavaScript and Chromium

@@ -58,8 +58,8 @@ def test_schema_fixture_matches_supported_version():
 
 @pytest.mark.parametrize("autonomy", sorted(AUTONOMY_LEVELS))
 async def test_codex_requests_match_checked_in_schema(tmp_path, monkeypatch, autonomy):
-    log = tmp_path / "codex.jsonl"
-    monkeypatch.setenv("FAKE_CODEX_LOG", str(log))
+    log = tmp_path / "workspace" / "codex.jsonl"
+    monkeypatch.setenv("LINGCHAT_PRIVATE_MARKER", "must-not-reach-children")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     store = Store(tmp_path / "gui.db")

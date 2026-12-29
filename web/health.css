@@ -47,3 +47,12 @@
   #home-health dl { row-gap: 3px; }
   #home-health summary, #home-health footer { padding-block: 8px; }
 }
+
+#device-summary {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  text-align: left;
+  color: var(--text-2);
+}
+#device-summary[hidden] { display: none; }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import Noise from 'noise-handshake';
+import { host } from './host.mjs';
 import Cipher from 'noise-handshake/cipher.js';
 import {
   connection,
@@ -13,8 +13,7 @@ import { ChatCache } from '../src/chat-cache.ts';
 import { modelRequest } from '../src/models.ts';
 
 function fixture(t) {
-  const server = new Noise('IK', false);
-  server.initialise(Buffer.alloc(0));
+  const desktop = host();
   const real = globalThis.WebSocket;
   const sent = [],
     opened = [];
@@ -38,7 +37,7 @@ function fixture(t) {
       'lingchat-relay://relay.example.org/' +
       'r'.repeat(43) +
       '/' +
-      server.s.publicKey.toString('hex'),
+      desktop.pins,
     token: 't'.repeat(43),
   };
   t.after(() => {
@@ -49,9 +48,7 @@ function fixture(t) {
     const socket = opened[0];
     socket.onopen();
     assert.equal(sent.shift().toString(), 'join ' + 'r'.repeat(43));
-    server.recv(sent.shift());
-    assert.equal(sent.length, 0);
-    socket.deliver(server.send());
+    const server = desktop.respond(sent.shift(), socket, sent);
     const rx = new Cipher(server.rx);
     const tx = new Cipher(server.tx);
     return {

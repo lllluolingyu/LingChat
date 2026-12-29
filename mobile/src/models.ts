@@ -20,12 +20,13 @@ const statusLabels = {
 export type ModelOption = {
   name: string;
   model?: string;
+  provider?: string;
   backend: string | null;
   status: keyof typeof statusLabels;
 };
 
 export function destination(option: ModelOption) {
-  return [...new Set([option.name, option.model, option.backend].filter(Boolean))].join(' · ');
+  return [...new Set([option.name, option.model, option.provider || option.backend].filter(Boolean))].join(' · ');
 }
 
 export function optionLabel(option: ModelOption) {
@@ -38,7 +39,7 @@ export function readChoices(value: unknown): ModelOption[] {
   const result: ModelOption[] = [];
   for (const item of value) {
     if (!item || typeof item !== 'object') return [];
-    const { name, backend, model, status } = item;
+    const { name, backend, model, status, provider } = item;
     if (
       !options([name]) ||
       (backend !== null && !options([backend])) ||
@@ -52,6 +53,7 @@ export function readChoices(value: unknown): ModelOption[] {
       backend,
       status: status as ModelOption['status'],
       ...(safe ? { model } : {}),
+      ...(['OpenAI','Anthropic','ChatGPT','DeepSeek','Google','OpenRouter','Host client','Custom endpoint'].includes(provider) ? { provider } : {}),
     });
   }
   return options(result.map((o) => o.name)) ? result : [];

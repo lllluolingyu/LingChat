@@ -189,9 +189,11 @@ test('setup only accepts display-safe choices, and a new hello leaves setup', ()
     choices,
     has_history: true,
     requires_consent: true,
+    destination_reason: 'changed',
     history: { messages: [{ text: 'saved message' }] },
   });
   assert.equal(consent.setup.requiresConsent, true);
+  assert.equal(consent.setup.reason, 'changed');
   assert.ok(!JSON.stringify(consent).includes('saved message'));
   assert.equal(reduce(consent, hello).setup, undefined);
   assert.equal(setup.setup.choices[0].status, 'missing_key');
@@ -212,4 +214,13 @@ test('setup only accepts display-safe choices, and a new hello leaves setup', ()
     readPicker({ ...review, choices: [{ ...choices[0], status: 'toString' }, choices[1]] }),
     undefined,
   );
+});
+test('provider labels only use known names and never copy endpoint text', () => {
+  for (const [provider, label] of [['DeepSeek', 'DeepSeek'], ['https://private.example', 'openai']]) {
+    const state = reduce(empty, { type: 'model_setup', requires_consent: true, destination_reason: 'unknown',
+      choices: [{ name: 'chat', backend: 'openai', status: 'ready', provider }] });
+    assert.equal(state.setup.reason, 'unknown');
+    assert.equal(destination(state.setup.choices[0]), 'chat · ' + label);
+    assert.ok(!JSON.stringify(state).includes('private.example'));
+  }
 });

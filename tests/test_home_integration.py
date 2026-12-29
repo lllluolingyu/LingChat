@@ -28,6 +28,8 @@ from agentgui.server import create_app as create_gui
 from lingchat.server import create_app
 from tests.agentgui_fakes.llm import FakeLLM
 
+AUTH = {"X-LingChat-Token": "secret", "X-AgentGUI-Token": "secret"}
+
 
 def test_home_cli_reports_an_existing_owner(tmp_path):
     root = initialize_profile("daily", destination=tmp_path / "daily")
@@ -43,7 +45,7 @@ def test_home_cli_reports_an_existing_owner(tmp_path):
             "error: failed to start LingChat: a home process already owns this profile"
         )
         assert "http://" not in result.stdout
-        assert owner.get("/api/home/inbox?token=secret").status_code == 200
+        assert owner.get("/api/home/inbox", headers=AUTH).status_code == 200
 
 
 def test_home_cli_runs_reserved_service_in_app_lifespan(tmp_path, monkeypatch, capsys):
@@ -96,7 +98,7 @@ def test_both_inboxes_report_unavailable_daily_database(tmp_path, failure, monke
         ]:
             with TestClient(app) as client:
                 assert client.get(url).status_code == 401
-                response = client.get(url + "?token=secret")
+                response = client.get(url, headers=AUTH)
                 assert response.status_code == 409
                 expected = "not a database" if failure == "corrupt" else "locked"
                 assert expected in response.json()["detail"]
@@ -120,7 +122,7 @@ def test_lingchat_owns_home_and_serves_local_notifications(tmp_path):
             async with asyncio.timeout(4):
                 while True:
                     response = await asyncio.to_thread(
-                        client.get, "/api/home/inbox?token=secret"
+                        client.get, "/api/home/inbox", headers=AUTH
                     )
                     rows = response.json()["notifications"]
                     if rows:
@@ -146,21 +148,21 @@ def test_external_session_can_be_forked_in_both_browsers(tmp_path):
         with TestClient(
             create_app(root, auth_token="secret", llm_factory=lambda: FakeLLM([]))
         ) as client:
-            with client.websocket_connect(f"/ws?session={sid}&token=secret") as ws:
+            with client.websocket_connect(headers=AUTH, url=f"/ws?session={sid}") as ws:
                 assert ws.receive_json() == {
                     "type": "session_busy",
                     "session": sid,
                     "external": True,
                 }
             url = f"/api/sessions/{sid}"
-            assert client.delete(url + "?token=secret").status_code == 409
+            assert client.delete(url, headers=AUTH).status_code == 409
             assert (
-                client.patch(url + "?token=secret", json={"title": "new"}).status_code
+                client.patch(url, headers=AUTH, json={"title": "new"}).status_code
                 == 409
             )
-            fork = client.post(url + "/fork?token=secret", json={}).json()
+            fork = client.post(url + "/fork", headers=AUTH, json={}).json()
             with client.websocket_connect(
-                f"/ws?session={fork['id']}&token=secret"
+                headers=AUTH, url=f"/ws?session={fork['id']}"
             ) as ws:
                 setup = ws.receive_json()
                 assert setup["type"] == "model_setup" and setup["requires_consent"]
@@ -190,10 +192,11 @@ def test_external_session_can_be_forked_in_both_browsers(tmp_path):
             path = "/api/home/sessions?model_id=daily"
             assert client.get(path).status_code == 401
             assert sid in {
-                s["id"] for s in client.get(path + "&token=secret").json()["sessions"]
+                s["id"] for s in client.get(path, headers=AUTH).json()["sessions"]
             }
             imported = client.post(
-                "/api/sessions?token=secret",
+                "/api/sessions",
+                headers=AUTH,
                 json={
                     "model_id": "daily",
                     "workspace": str(profile.workspace_path()),
@@ -205,9 +208,13 @@ def test_external_session_can_be_forked_in_both_browsers(tmp_path):
             rec = app.state.store.create(
                 entry, str(profile.workspace_path()), native_id=sid
             )
-            with client.websocket_connect(f"/ws?session={rec.id}&token=secret") as ws:
+            with client.websocket_connect(
+                headers=AUTH, url=f"/ws?session={rec.id}"
+            ) as ws:
                 assert ws.receive_json()["external"]
-            response = client.post(f"/api/sessions/{rec.id}/fork?token=secret", json={})
+            response = client.post(
+                f"/api/sessions/{rec.id}/fork", headers=AUTH, json={}
+            )
             assert response.status_code == 200 and response.json()["native_id"] != sid
     finally:
         store.release_session(lease)
@@ -269,16 +276,19 @@ def test_agentgui_daily_ask_tools_workspace_and_scoped_inbox(tmp_path):
         ),
     )
     with TestClient(app) as client:
-        models = client.get("/api/models?live=false&token=secret").json()
+        models = client.get("/api/models?live=false", headers=AUTH).json()
         workspace = models["models"][0]["home_workspace"]
         assert Path(workspace) == root / "workspace"
         rec = client.post(
-            "/api/sessions?token=secret",
+            "/api/sessions",
+            headers=AUTH,
             json={"model_id": "daily", "workspace": workspace},
         ).json()
         url = f"/api/sessions/{rec['id']}/home/inbox"
         assert client.get(url).status_code == 401
-        with client.websocket_connect(f"/ws?session={rec['id']}&token=secret") as ws:
+        with client.websocket_connect(
+            headers=AUTH, url=f"/ws?session={rec['id']}"
+        ) as ws:
             assert ws.receive_json()["home_inbox"]
             for request, decision in [
                 ("save task", "deny"),
@@ -314,7 +324,7 @@ def test_agentgui_daily_ask_tools_workspace_and_scoped_inbox(tmp_path):
         asyncio.run(scheduler.tick())
         (Path(workspace) / "notes.txt").write_text("changed")
         asyncio.run(scheduler.tick())
-        rows = client.get(url + "?token=secret").json()["notifications"]
+        rows = client.get(url, headers=AUTH).json()["notifications"]
         assert len(rows) == 1 and "notes.txt" in rows[0]["body"]
 
 
@@ -369,11 +379,11 @@ def test_spawn_and_wait_through_browser_with_narrow_worker_role(tmp_path, gui):
             ),
         )
         sid = app.state.store.create(entry, str(tmp_path)).id
-        url = f"/ws?session={sid}&token=secret"
+        url = f"/ws?session={sid}"
     else:
         app = create_app(tmp_path, auth_token="secret", llm_factory=Parent)
-        url = "/ws?token=secret"
-    with TestClient(app) as client, client.websocket_connect(url) as ws:
+        url = "/ws"
+    with TestClient(app) as client, client.websocket_connect(url, headers=AUTH) as ws:
         hello = ws.receive_json()
         runtime = app.state.sessions[hello["session"]]
         agent = runtime.backend.agent if gui else runtime.agent
@@ -405,12 +415,15 @@ def test_home_read_clear_and_socket_update(tmp_path, gui):
         )
         sid = app.state.store.create(entry, str(profile.workspace_path())).id
         url = f"/api/sessions/{sid}/home/inbox"
-        socket_url = f"/ws?session={sid}&token=secret"
+        socket_url = f"/ws?session={sid}"
     else:
         app = create_app(root, auth_token="secret", llm_factory=lambda: FakeLLM([]))
         url = "/api/home/inbox"
-        socket_url = "/ws?token=secret"
-    with TestClient(app) as client, client.websocket_connect(socket_url) as ws:
+        socket_url = "/ws"
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(socket_url, headers=AUTH) as ws,
+    ):
         assert ws.receive_json()["type"] == "hello"
         with database(context(profile)) as db:
             db.executemany(
@@ -422,7 +435,7 @@ def test_home_read_clear_and_socket_update(tmp_path, gui):
             )
         assert ws.receive_json() == {"type": "home_inbox", "unread": 1}
         assert client.post(url, json={"action": "clear"}).status_code == 401
-        url += "?token=secret"
+        client.headers.update(AUTH)
         page = client.get(url).json()
         assert len(page["notifications"]) == page["unread"] == 1
         assert page["notifications"][0]["body"] == "New notification"
@@ -454,7 +467,8 @@ def test_inbox_core_read_only_api_and_unauthenticated_hello(tmp_path, monkeypatc
     with TestClient(
         create_app(root, auth_token="secret", llm_factory=lambda: FakeLLM([]))
     ) as client:
-        url = "/api/home/inbox?token=secret"
+        client.headers.update(AUTH)
+        url = "/api/home/inbox"
         assert client.get(url).json() == {
             "notifications": [{"body": "note", "created": 1}]
         }

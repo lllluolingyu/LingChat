@@ -5,6 +5,29 @@ Notable user-facing LingChat changes are documented here. The project follows
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-29
+
+### Changed
+
+- Upgrade LingCore and LingChat together to 0.8.4. Close older frontends and
+  back up the profile before opening session schema v6. Update the desktop
+  first for [hybrid Wi-Fi and relay pairing](docs/mobile-security.md).
+- Wi-Fi and relay use a hybrid handshake with ML-KEM-768, ML-DSA-65
+  and X25519. Existing paired phones enroll through the previously
+  trusted desktop key. The private HTTPS proxy keeps its TLS setup.
+- Browser launch links use fragments. WebSockets use one-time session tickets
+  or authenticated headers. Redirected startup links expire in five minutes.
+- Shell prompts show runner and network access. Eligible exact commands can
+  be remembered and cleared in the current session. Phone turns and
+  background work do not inherit those grants.
+- AgentGUI reads accepted LingCore history directly and honors temporary
+  profiles, initial tools and skill gates. Deletion distinguishes owned
+  history from references. Shared and modified uploads are preserved.
+- Phones receive smaller tool and replay frames. The app cleans up temporary
+  draft copies. The desktop sidebar shows device count and next expiry.
+- External CLI processes inherit a limited environment. Public diagnostics
+  omit raw provider and subprocess errors.
+
 ### Fixed
 
 - LingChat, AgentGUI and paired phones ask before sharing a saved LingCore
@@ -553,7 +576,8 @@ Notable user-facing LingChat changes are documented here. The project follows
 - The initial untagged browser frontend streamed LingCore responses over
   WebSocket and prompted for tool confirmation.
 
-[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.8.3...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingChat/compare/v0.8.4...HEAD
+[0.8.4]: https://github.com/lllluolingyu/LingChat/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/lllluolingyu/LingChat/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/lllluolingyu/LingChat/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/lllluolingyu/LingChat/compare/v0.8.0...v0.8.1

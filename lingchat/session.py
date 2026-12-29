@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import uuid
+import secrets
 from collections.abc import Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -15,12 +16,12 @@ from fastapi import WebSocket
 from lingcore.agent import Agent
 from lingcore.background import BackgroundInput
 from lingcore.config import AgentProfile
+from lingcore.errors import diagnostic
 from lingcore.events import (
     AgentEvent,
     Error,
     Final,
     PluginNotice,
-    ToolCallStarted,
     TurnCancelled,
 )
 from lingcore.media_types import (
@@ -31,9 +32,9 @@ from lingcore.media_types import (
 )
 from lingcore.message import UserInput
 from lingcore.model_readiness import ModelStart
+from lingcore.permissions import CommandRequest, command_request
 from lingcore.plugins.commands import CommandCatalog
 from lingcore.sessions import SessionStore
-from lingcore.tools.builtin.shell import allowlist_pattern_for
 
 from lingchat.editing import EditRejected, close_replaced_agent, rebuild_for_edit
 from lingchat.home import watch_inbox
@@ -58,17 +59,13 @@ LLMFactory = Callable[[], Any]
 @dataclass(slots=True)
 class _PendingConfirm:
     future: asyncio.Future[bool]
-    command: str
+    request: CommandRequest | None
     message: dict[str, Any]
     sent: bool = False
 
 
 def shell_runner_label(tool_options: Mapping[str, Any]) -> str:
-    """Describe the selected runner from raw, cross-version profile options.
-
-    LingCore 0.2.x does not expose ``lingcore.sandbox``, so LingChat deliberately
-    avoids importing sandbox models and reads only the stable options mapping.
-    """
+    """Describe the runner selected in the effective profile."""
     run_shell = tool_options.get("run_shell")
     if not isinstance(run_shell, Mapping):
         return "host (unsandboxed)"
@@ -115,10 +112,6 @@ class WebSession:
         # simultaneous tool calls (parallel_tools) each get their own round-trip
         # and an approval is never misrouted to the wrong command.
         self._pending_confirms: dict[str, _PendingConfirm] = {}
-        self._turn_shell_commands: set[str] = set()
-        # process_start commands: command framing, never "allow this session"
-        # (that writes run_shell's allowlist).
-        self._turn_process_commands: set[str] = set()
         self._run_lock = asyncio.Lock()
         # Exactly one turn may be active. This makes Stop deterministic and
         # rejects accidental double-submits instead of silently queueing them.
@@ -166,12 +159,19 @@ class WebSession:
             return False
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[bool] = loop.create_future()
-        cid = uuid.uuid4().hex
-        pattern = self._allowlist_pattern(command)
-        # Only this turn's run_shell commands are shell prompts; anything else
-        # (a non-public fetch, a skill activation) is a plain approval.
-        process = command in self._turn_process_commands
-        shell = not process and command in self._turn_shell_commands
+        cid = secrets.token_urlsafe(32)
+        request = command_request.get()
+        if request and (
+            request.command != command or request.context is not self.agent.tool_ctx
+        ):
+            request = None
+        shell = bool(request and request.tool == "run_shell")
+        process = bool(request and request.tool in {"process_start", "process_monitor"})
+        pattern = (
+            command
+            if request and getattr(request, "session_key", None) is not None
+            else None
+        )
         message: dict[str, Any] = {
             "type": "confirm",
             "id": cid,
@@ -180,9 +180,11 @@ class WebSession:
         }
         if shell or process:
             message["runner"] = shell_runner_label(self._tool_options)
+            if request:
+                message["network"] = request.network
         if pattern is not None:
             message["allowlist_pattern"] = pattern
-        pending = _PendingConfirm(fut, command, message)
+        pending = _PendingConfirm(fut, request, message)
         self._pending_confirms[cid] = pending
         try:
             await self.channel.send(
@@ -192,49 +194,42 @@ class WebSession:
         finally:
             self._pending_confirms.pop(cid, None)
 
-    def _allowlist_pattern(self, command: str) -> str | None:
-        if (
-            command not in self._turn_shell_commands
-            or command in self._turn_process_commands
-        ):
-            return None
-        pattern = allowlist_pattern_for(command)
-        return pattern or None
-
-    def _pending_confirm(self, cid: str | None) -> _PendingConfirm | None:
-        """Find a prompt by id, retaining the legacy sole-prompt fallback."""
-        if cid is None:
-            if len(self._pending_confirms) != 1:
-                return None
-            cid = next(iter(self._pending_confirms))
-        return self._pending_confirms.get(cid)
-
     async def _resolve_confirm(
         self, cid: str | None, approved: bool, scope: object = "once"
     ) -> None:
-        """Resolve a pending confirmation by id (or the sole one if no id)."""
-        pending = self._pending_confirm(cid)
-        if pending is None or pending.future.done():
+        """Only an exact pending ID and an offered scope authorize an action."""
+        pending = self._pending_confirms.get(cid) if cid else None
+        if pending is None or pending.future.done() or not pending.sent:
             return
-        if approved and scope == "session":
-            pattern = self._allowlist_pattern(pending.command)
-            added = False
-            if pattern is not None:
-                raw_options = self._tool_options.get("run_shell")
-                if not isinstance(raw_options, dict):
-                    raw_options = {}
-                    self._tool_options["run_shell"] = raw_options
-                patterns = raw_options.get("allow_patterns")
-                if not isinstance(patterns, list):
-                    patterns = []
-                    raw_options["allow_patterns"] = patterns
-                if pattern not in patterns:
-                    patterns.append(pattern)
-                    added = True
+        if approved is True and scope == "session":
+            request = pending.request
+            pattern = pending.message.get("allowlist_pattern")
+            allowed = bool(
+                request
+                and pattern
+                and request.context is self.agent.tool_ctx
+                and request.session_key is not None
+            )
+            added = bool(allowed and request and request.remember())
+            pending.future.set_result(
+                added
+                or bool(
+                    allowed
+                    and request
+                    and request.session_key in request.context.command_grants
+                )
+            )
             await self._safe_send(
                 {"type": "shell_allowlist", "pattern": pattern, "added": added}
             )
-        pending.future.set_result(approved)
+            await self._safe_send(
+                {
+                    "type": "command_grants",
+                    "count": len(self.agent.tool_ctx.command_grants),
+                }
+            )
+            return
+        pending.future.set_result(approved is True and scope == "once")
 
     def _resolve_input(self, incoming: UserInput) -> UserInput:
         if isinstance(incoming, BackgroundInput):
@@ -246,7 +241,7 @@ class WebSession:
         expanded.attachments = incoming.attachments
         return expanded
 
-    def spawn_turn(self, incoming: UserInput) -> bool:
+    def spawn_turn(self, incoming: UserInput, *, mobile: bool = False) -> bool:
         """Launch one turn, refusing to queue behind an active turn."""
         if self._closed or self.busy:
             return False
@@ -254,6 +249,8 @@ class WebSession:
         command = getattr(self.agent, "session_command", lambda _: None)(incoming)
         if not command:
             self._stage_user(history, incoming)
+        # Use the submitting device, even after a queued turn changes viewers.
+        self.agent.tool_ctx.allow_command_grants = not mobile
         self.channel.begin(history, command=command)
         self._idle.clear()
         task = asyncio.create_task(self._run_turn(self._resolve_input(incoming)))
@@ -293,8 +290,8 @@ class WebSession:
         for event in events:
             await self._safe_send(_event_to_msg(event), replay=True)
 
-    async def _follow_up(self, item: Instruction) -> None:
-        if not self.spawn_turn(UserInput(text=item.text)):
+    async def _follow_up(self, item: Instruction, *, mobile: bool = False) -> None:
+        if not self.spawn_turn(UserInput(text=item.text), mobile=mobile):
             raise RuntimeError("Could not start the queued turn")
         await self.channel.steered(item)
 
@@ -381,24 +378,12 @@ class WebSession:
                         "history": self.channel.history,
                     }
                 )
-            self._turn_shell_commands.clear()
-            self._turn_process_commands.clear()
             turn = self.agent.run(incoming)
             try:
                 # Own the stream so internal failures close it immediately.
                 # Viewer transport failures are isolated by LiveChannel.
                 async with aclosing(turn):
                     async for event in turn:
-                        if isinstance(event, ToolCallStarted):
-                            command = event.call.arguments.get("command")
-                            if isinstance(command, str):
-                                if event.call.name == "run_shell":
-                                    self._turn_shell_commands.add(command)
-                                elif event.call.name in {
-                                    "process_start",
-                                    "process_monitor",
-                                }:
-                                    self._turn_process_commands.add(command)
                         if isinstance(event, (Final, Error)):
                             self._turn_terminal = True
                         if isinstance(event, Error):
@@ -429,7 +414,10 @@ class WebSession:
                 self._turn_terminal = True
                 self.channel.steering.failed()
                 await self._safe_send(
-                    {"type": "error", "message": f"internal error: {e!r}"},
+                    {
+                        "type": "error",
+                        "message": f"Turn interrupted. Try again. {diagnostic(e)}",
+                    },
                     replay=True,
                 )
             if self.channel.steering.queued is None:
@@ -540,6 +528,7 @@ class WebSession:
             title = meta.title if meta is not None else ""
         return {
             "type": "hello",
+            "command_grants": len(getattr(self.agent.tool_ctx, "command_grants", {})),
             "can_steer": callable(getattr(self.agent, "request_steer", None)),
             "home_inbox": home_inbox,
             "commands": getattr(self.agent, "commands", CommandCatalog()).metadata(),
@@ -650,7 +639,7 @@ class WebSession:
                     or self._turn_terminal
                     or bool(self._pending_confirms),
                     settle=self._settle_steer,
-                    launch=self._follow_up,
+                    launch=partial(self._follow_up, mobile=mobile),
                     idle=self._idle,
                 )
             elif kind == "select_model":
@@ -670,7 +659,11 @@ class WebSession:
                     self._idle.set()
             elif kind == "user":
                 await accept_user(
-                    self.channel, msg, self.spawn_turn, busy=self.busy, mobile=mobile
+                    self.channel,
+                    msg,
+                    partial(self.spawn_turn, mobile=mobile),
+                    busy=self.busy,
+                    mobile=mobile,
                 )
             elif kind == "stop":
                 await self.stop_turn()
@@ -680,6 +673,9 @@ class WebSession:
                     await self._edit_turn(msg.get("seq"), msg.get("text", ""))
                 finally:
                     self._editing = False
+            elif kind == "clear_command_grants":
+                getattr(self.agent.tool_ctx, "command_grants", {}).clear()
+                await self._safe_send({"type": "command_grants", "count": 0})
             elif kind == "confirm_response":
                 raw_id = msg.get("id")
                 if raw_id is not None and not isinstance(raw_id, str):

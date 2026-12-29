@@ -67,8 +67,8 @@ export function isOrigin(s: unknown): s is string {
 // Direct and relay invitations pin the computer's public key. Keep credentials
 // inside the encrypted channel and out of the WebSocket upgrade.
 export function wifiTarget(value: unknown) {
-  if (typeof value !== 'string' || value.length > 160) return null;
-  const match = /^lingchat-wifi:\/\/(\d+\.\d+\.\d+\.\d+):([1-9]\d{3,4})\/([0-9a-f]{64})$/.exec(
+  if (typeof value !== 'string' || value.length > 200) return null;
+  const match = /^lingchat-wifi:\/\/(\d+\.\d+\.\d+\.\d+):([1-9]\d{3,4})\/([0-9a-f]{64})(?:\.([0-9a-f]{64}))?$/.exec(
     value,
   );
   if (!match || +match[2] < 1024 || +match[2] > 65535) return null;
@@ -82,13 +82,13 @@ export function wifiTarget(value: unknown) {
     (a === 100 && b >= 64 && b <= 127)
   ))
     return null;
-  return { address: match[1] + ':' + match[2], pin: match[3] };
+  return { address: match[1] + ':' + match[2], pin: match[3], signingPin: match[4] };
 }
 export function relayTarget(value: unknown) {
-  if (typeof value !== 'string' || value.length > 460) return null;
-  const match = /^lingchat-relay:\/\/([^/]+)\/([a-zA-Z0-9_-]{43})\/([0-9a-f]{64})$/.exec(value);
+  if (typeof value !== 'string' || value.length > 500) return null;
+  const match = /^lingchat-relay:\/\/([^/]+)\/([a-zA-Z0-9_-]{43})\/([0-9a-f]{64})(?:\.([0-9a-f]{64}))?$/.exec(value);
   if (!match || !isOrigin('https://' + match[1])) return null;
-  return { address: match[1], route: match[2], pin: match[3] };
+  return { address: match[1], route: match[2], pin: match[3], signingPin: match[4] };
 }
 export function channelTarget(origin: unknown) {
   return wifiTarget(origin) ?? relayTarget(origin);
@@ -108,8 +108,8 @@ export function invitation(text: string): Invite {
   if (
     !(
       (data?.type === 'lingchat-pair-v1' && isOrigin(data.origin)) ||
-      (data?.type === 'lingchat-pair-wifi-v1' && wifiTarget(data.origin)) ||
-      (data?.type === 'lingchat-pair-relay-v1' && relayTarget(data.origin))
+      (data?.type === 'lingchat-pair-wifi-v2' && wifiTarget(data.origin)?.signingPin) ||
+      (data?.type === 'lingchat-pair-relay-v2' && relayTarget(data.origin)?.signingPin)
     ) ||
     typeof data.ticket !== 'string' ||
     !key.test(data.ticket)
@@ -172,6 +172,7 @@ export type Approval = {
   id: string;
   command: string;
   runner?: string;
+  network?: boolean;
   kind: string;
 };
 export type CommandHint = {
@@ -245,6 +246,7 @@ export type Frame = {
   choices?: unknown;
   has_history?: boolean;
   requires_consent?: boolean;
+  destination_reason?: string;
   picker?: unknown;
   error?: string | null;
   seq?: number;
@@ -264,13 +266,14 @@ export type Frame = {
   name?: string;
   kind?: string;
   runner?: string;
+  network?: boolean;
   ok?: boolean;
   partial_content?: string;
 };
 export type Chat = {
   canSteer?: boolean;
   turnId?: string;
-  setup?: { choices: ModelOption[]; history: boolean; requiresConsent: boolean };
+  setup?: { choices: ModelOption[]; history: boolean; requiresConsent: boolean; reason?: 'changed' | 'unknown' };
   picker?: ModelPicker;
   switching: boolean;
   modelError?: string;
@@ -351,6 +354,8 @@ export function reduce(chat: Chat, f: Frame): Chat {
           choices: readChoices(f.choices),
           history: f.has_history === true,
           requiresConsent: f.requires_consent === true,
+          ...(f.destination_reason === 'changed' || f.destination_reason === 'unknown'
+            ? { reason: f.destination_reason } : {}),
         },
       };
     case 'hello':
@@ -445,6 +450,7 @@ export function reduce(chat: Chat, f: Frame): Chat {
             id: f.id,
             command: f.command,
             runner: f.runner,
+            ...(typeof f.network === "boolean" ? {network:f.network} : {}),
             kind: f.kind ?? 'action',
           },
         ],

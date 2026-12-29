@@ -20,6 +20,7 @@ import segno
 from fastapi import HTTPException, WebSocket
 from lingcore.config import AgentProfile
 from lingcore.errors import ConfigError
+from lingcore.paths import prepare_private_database
 from starlette.requests import HTTPConnection
 
 if TYPE_CHECKING:
@@ -72,7 +73,7 @@ def _registry_path(state: Path, origin: str) -> Path:
     index = state / "device-scopes.sqlite3"
     if index.is_symlink():
         raise ConfigError("Mobile device scope index must not be a symlink")
-    index.touch(mode=0o600, exist_ok=True)
+    prepare_private_database(index)
     with closing(sqlite3.connect(index)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS hosts(
@@ -157,11 +158,18 @@ class Devices:
                 "Use a private directory for LingChat devices (mode 0700)"
             )
         self.path = _registry_path(state, self.origin)
-        self.path.touch(mode=0o600, exist_ok=True)
+        prepare_private_database(self.path)
         with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""CREATE TABLE IF NOT EXISTS devices(
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, created INTEGER NOT NULL,
                 expires INTEGER NOT NULL, token_hash TEXT UNIQUE NOT NULL)""")
+            if "hybrid" not in {
+                row[1] for row in db.execute("PRAGMA table_info(devices)")
+            }:
+                db.execute(
+                    "ALTER TABLE devices ADD COLUMN hybrid INTEGER NOT NULL DEFAULT 0"
+                )
             db.execute("DELETE FROM devices WHERE expires<=?", (time.time(),))
             if channel:
                 channel.load_identity(db)
@@ -208,6 +216,15 @@ class Devices:
             "payload": payload,
             "expires_in": PAIR_SECONDS,
         }
+
+    def summary(self) -> dict[str, int | None]:
+        """Minimal owner-only sidebar data. No names, identifiers or invitations."""
+        with closing(sqlite3.connect(self.path)) as db:
+            count, first = db.execute(
+                "SELECT COUNT(*),MIN(expires) FROM devices WHERE expires>?",
+                (time.time(),),
+            ).fetchone()
+        return {"count": count, "next_expiry": first}
 
     def status(self) -> dict[str, Any]:
         inv = self.pending()
@@ -284,8 +301,15 @@ class Devices:
         token = secrets.token_urlsafe(32)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute(
-                "INSERT INTO devices VALUES(?,?,?,?,?)",
-                (inv.id, inv.name, now, now + DEVICE_SECONDS, digest(token)),
+                "INSERT INTO devices (id,name,created,expires,token_hash,hybrid) VALUES(?,?,?,?,?,?)",
+                (
+                    inv.id,
+                    inv.name,
+                    now,
+                    now + DEVICE_SECONDS,
+                    digest(token),
+                    int(self.channel is not None),
+                ),
             )
         self.invitation = None
         return {"token": token, "expires": now + DEVICE_SECONDS}
@@ -294,14 +318,19 @@ class Devices:
         if not self.transport(conn):
             raise HTTPException(403, "Use the configured HTTPS origin")
         token = bearer(conn)
-        with closing(sqlite3.connect(self.path)) as db:
+        hybrid = bool(self.channel and conn.scope.get("lingchat.hybrid"))
+        with closing(sqlite3.connect(self.path)) as db, db:
             row = db.execute(
-                "SELECT id,name,created,expires FROM devices WHERE token_hash=? AND expires>?",
+                "SELECT id,name,created,expires,hybrid FROM devices WHERE token_hash=? AND expires>?",
                 (digest(token), time.time()),
             ).fetchone()
-        if not row:
-            raise HTTPException(401, "Device expired or revoked")
-        return Device(*row)
+            if not row or (row[4] and not hybrid):
+                raise HTTPException(401, "Device expired or revoked")
+            if hybrid and not row[4]:
+                # Existing device, first authenticated v2 connection. From
+                # now on, this grant may never be used over classical IK.
+                db.execute("UPDATE devices SET hybrid=1 WHERE id=?", (row[0],))
+        return Device(*row[:4])
 
     async def revoke(self, ident: str) -> None:
         with closing(sqlite3.connect(self.path)) as db, db:

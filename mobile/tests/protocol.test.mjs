@@ -112,12 +112,14 @@ test('QR and pasted invitations must have the expected format and HTTPS authorit
 
 test('Wi-Fi invites pin a key, tolerate iOS quotes and stay out of HTTPS transport', () => {
   const pin = 'ac'.repeat(32);
-  const type = 'lingchat-pair-wifi-v1';
+  const type = 'lingchat-pair-wifi-v2';
+  const signingPin = 'cd'.repeat(32);
   for (const ip of ['192.168.2.9', '10.0.0.1', '172.16.9.9', '100.65.8.7']) {
-    const url = 'lingchat-wifi://' + ip + ':8765/' + pin;
+    const url = 'lingchat-wifi://' + ip + ':8765/' + pin + '.' + signingPin;
+    assert.throws(() => invitation(code(url.split('/').slice(0,-1).join('/') + '/' + pin, { type })));
     const smart = code(url, { type }).replace(/"([^"]*)"/g, '“$1”');
     assert.deepEqual(invitation(smart), { origin: url, ticket });
-    assert.deepEqual(wifiTarget(url), { address: ip + ':8765', pin });
+    assert.deepEqual(wifiTarget(url), { address: ip + ':8765', pin, signingPin });
     assert.throws(() => invitation(code(url)));
     assert.throws(() => socketOptions({ origin: url, token: ticket }, null));
   }
@@ -130,7 +132,7 @@ test('Wi-Fi invites pin a key, tolerate iOS quotes and stay out of HTTPS transpo
     '10.1.1.256',
     'host.local',
   ]) {
-    assert.throws(() => invitation(code('lingchat-wifi://' + host + ':8765/' + pin, { type })));
+    assert.throws(() => invitation(code('lingchat-wifi://' + host + ':8765/' + pin + '.' + signingPin, { type })));
   }
   assert.throws(() => invitation(code('ws://192.168.0.9:8765', { type })));
   assert.throws(() => invitation(code('lingchat-wifi://192.168.0.9:8765/', { type })));
@@ -139,12 +141,13 @@ test('Wi-Fi invites pin a key, tolerate iOS quotes and stay out of HTTPS transpo
 test('a relay invite binds the WSS authority, opaque route and host pin', () => {
   const route = 'r'.repeat(43);
   const pin = 'ab'.repeat(32);
-  const type = 'lingchat-pair-relay-v1';
-  const url = (address) => 'lingchat-relay://' + address + '/' + route + '/' + pin;
+  const type = 'lingchat-pair-relay-v2';
+  const signingPin = 'ab'.repeat(32);
+  const url = (address) => 'lingchat-relay://' + address + '/' + route + '/' + pin + '.' + signingPin;
   for (const address of ['relay.example.org', '203.0.113.45:8443', '[2001:db8::1]']) {
     const origin = url(address);
     assert.deepEqual(invitation(code(origin, { type })), { origin, ticket });
-    assert.deepEqual(relayTarget(origin), { address, route, pin });
+    assert.deepEqual(relayTarget(origin), { address, route, pin, signingPin });
     assert.equal(serverLabel(origin), 'Relay · ' + address);
     assert.ok(validLink({ origin, token: ticket }));
     assert.throws(() => socketOptions({ origin, token: ticket }, null));

@@ -34,15 +34,16 @@ from lingcore.events import (
 )
 from lingcore.message import UserInput
 from lingcore.model_readiness import ModelStart
+from lingcore.permissions import command_request
 from lingcore.plugins.commands import CommandCatalog
 from lingcore.sessions import (
     CompactionEventPayload,
     SessionStore,
+    StoredMessage,
     new_session_id,
     open_store,
 )
 from lingcore.todos import todos_from_payload
-from lingcore.tools.builtin.shell import allowlist_pattern_for
 from lingcore.usage import turn_stats_from_payload
 
 from agentgui.attachments import attachment_payloads
@@ -81,6 +82,20 @@ class ProfileCache:
                 raise ValueError(notice)
             self.loaded[key] = profile, store
         return self.loaded[key]
+
+    def read_history(
+        self, session: SessionRecord, cached: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Resolve current native messages on demand, including after restart."""
+        sid = session.native_id
+        if not sid:
+            return []
+        _, store = self.get(session.options["profile"])
+        if not store:
+            return []
+        return _render_history(
+            store.message_records(sid), store.events(sid), _status(cached)
+        )[0]
 
     def close(self) -> None:
         for _, store in self.loaded.values():
@@ -220,6 +235,7 @@ class LingCoreBackend(BackendBase):
     ) -> None:
         super().__init__(store)
         self.cache, self.llm_factory = cache, llm_factory
+        store.native_reader = cache.read_history
         self.task: asyncio.Task[Any] | None = None
         self.agent: Agent | None = None
         self.start_model: ModelStart | None = None
@@ -227,12 +243,12 @@ class LingCoreBackend(BackendBase):
         self._edited_from: int | None = None
         self.profile: AgentProfile
         self.options: dict[str, Any]
-        self.shell_commands: set[str] = set()
-        self.process_commands: set[str] = set()
 
     async def start(self, session: SessionRecord, approve: ApproveFn) -> None:
         await super().start(session, approve)
         profile, self.native = self.cache.get(session.options["profile"])
+        if self.native is None:
+            self.store.keep_in_memory(session)
         self.profile = profile.model_copy(deep=True)
         self.profile.workspace = session.workspace
         if session.autonomy == "ask":
@@ -248,33 +264,22 @@ class LingCoreBackend(BackendBase):
                 # Only rewrites the agent's own in-memory checklist.
                 "todo_write",
             }
-            if hasattr(self.profile, "with_tool_ceiling"):
-                safe.update(
-                    self.profile.initial_tool_set()
-                    & {
-                        "task_list",
-                        "daily_recall",
-                        "memory",
-                        "task_update",
-                        "schedule",
-                        "spawn_agent",
-                        "wait_agent",
-                        "interrupt_agent",
-                    }
-                )
-                self.profile = self.profile.with_tool_ceiling(safe)
-            else:
-                self.profile.tools = [
-                    name for name in self.profile.tools if name in safe
-                ]
-            # Skills stay: ``SkillState.effective_tools`` is ceiling ∩ requested, so
-            # no skill can grant past the list above, and this is the default mode.
-            # ``initial_tools`` is taken verbatim when set, so clear it to mean "the
-            # whole filtered ceiling"; clearing ``skill_gated_tools`` overrides
-            # profile intent deliberately, since a profile that gates run_shell
-            # behind a skill would otherwise leave this mode no way to act at all.
-            self.profile.initial_tools = None
-            self.profile.skill_gated_tools = []
+            safe.update(
+                self.profile.initial_tool_set()
+                & {
+                    "activate_skill",
+                    "task_list",
+                    "daily_recall",
+                    "memory",
+                    "task_update",
+                    "schedule",
+                    "spawn_agent",
+                    "wait_agent",
+                    "interrupt_agent",
+                }
+            )
+            self.profile = self.profile.with_tool_ceiling(safe)
+            # Ask narrows the profile. It must never unlock a gated tool.
         self.options = copy.deepcopy(self.profile.tool_options)
         if getattr(profile, "home", None) is not None:
             self.options["_home_workspace"] = str(profile.workspace_path())
@@ -295,6 +300,8 @@ class LingCoreBackend(BackendBase):
         )
         if not session.native_id:
             self.save_native(new_session_id())
+            if self.native:
+                self.store.own_native(session, self.native.db_path)
         start, self.start_model = self.start_model, None
         self.agent = self._build(start_model=start)
         self.sync_history()
@@ -314,6 +321,7 @@ class LingCoreBackend(BackendBase):
             model_start=start_model or ModelStart(),
         )
         agent.background.enabled = True
+        agent.tool_ctx.allow_command_grants = self.session.autonomy == "edit"
         agent.tool_ctx.supports_async_confirm = True
         if agent.tool_ctx.delegation is not None:
             agent.tool_ctx.delegation.broker.async_confirm = True
@@ -324,13 +332,16 @@ class LingCoreBackend(BackendBase):
         return self.agent.background if self.agent else None
 
     async def confirm(self, prompt: str) -> bool:
-        # No level refuses on the user's behalf any more: under ``ask`` the empty
-        # allow-list means every command arrives here for them to decide.
-        # process_start is command-framed but never "session": that would
-        # write the run_shell allowlist.
-        process = prompt in self.process_commands
-        shell = not process and prompt in self.shell_commands
-        pattern = allowlist_pattern_for(prompt) if shell else None
+        request = command_request.get()
+        if request and (
+            not self.agent
+            or request.context is not self.agent.tool_ctx
+            or request.command != prompt
+        ):
+            request = None
+        shell = bool(request and request.tool == "run_shell")
+        process = bool(request and request.tool in {"process_start", "process_monitor"})
+        repeatable = bool(request and getattr(request, "session_key", None) is not None)
         if process:
             kind, title = "shell", "Start background process?"
         elif shell:
@@ -342,16 +353,23 @@ class LingCoreBackend(BackendBase):
                 kind,
                 title,
                 prompt,
-                options=["once", "session", "deny"] if pattern else ["once", "deny"],
+                boundary=f"{request.runner} · network {'on' if request.network else 'off'}"
+                if request
+                else None,
+                scope="exact_command" if repeatable else None,
+                options=["once", "session", "deny"] if repeatable else ["once", "deny"],
             )
         )
-        if answer == "session" and pattern:
-            patterns = self.options.setdefault("run_shell", {}).setdefault(
-                "allow_patterns", []
+        if answer == "session" and repeatable and request:
+            return (
+                request.remember()
+                or request.session_key in request.context.command_grants
             )
-            if pattern not in patterns:
-                patterns.append(pattern)
-        return answer != "deny"
+        return answer == "once"
+
+    @property
+    def grants(self) -> dict[tuple[str, str, bool, str], None]:
+        return getattr(self.agent.tool_ctx, "command_grants", {}) if self.agent else {}
 
     def commands_metadata(self) -> list[dict[str, str]]:
         return getattr(self.agent, "commands", CommandCatalog()).metadata()
@@ -373,21 +391,9 @@ class LingCoreBackend(BackendBase):
             command_tools=incoming.command_tools,
         )
         self.task = asyncio.current_task()
-        self.shell_commands.clear()
-        self.process_commands.clear()
         try:
             async with aclosing(self.agent.run(incoming)) as stream:
                 async for event in stream:
-                    if isinstance(event, ToolCallStarted):
-                        command = event.call.arguments.get("command")
-                        if isinstance(command, str):
-                            if event.call.name == "run_shell":
-                                self.shell_commands.add(command)
-                            elif event.call.name in {
-                                "process_start",
-                                "process_monitor",
-                            }:
-                                self.process_commands.add(command)
                     yield event_frame(event)
         finally:
             self.task = None
@@ -429,125 +435,47 @@ class LingCoreBackend(BackendBase):
         self.store.append_status(self.session.id, missing)
 
     def sync_history(self) -> list[dict[str, Any]]:
-        """Rebuild GUI turns from native history; return the status frames kept."""
-        if not self.native or not self.session.native_id:
+        """Cache only display status and sequence numbers for persisted chats."""
+        sid = self.session.native_id
+        if not sid or not self.agent:
             return []
-        old_status = {
-            t["seq"]: [f for f in t["frames"] if f["type"] in STATUS_FRAMES]
-            for t in self.store.turns(self.session.id)
-            if self._edited_from is None or t["seq"] < self._edited_from
-        }
-        turns = []
-        kept: list[dict[str, Any]] = []
-        events = self.native.events(self.session.native_id)
-        for record in self.native.message_records(self.session.native_id):
-            m = record.message
-            frames: list[dict[str, Any]] = []
-            if m.role == "user":
-                frames.append(
-                    {
-                        "type": "user",
-                        "text": m.input_text if m.input_text is not None else m.content,
-                        "name": m.name,
-                        "attachments": [
-                            a.model_dump(exclude={"fallback_text"})
-                            for a in m.attachments
-                        ],
-                    }
-                )
-            elif m.role == "assistant":
-                if m.content:
-                    frames.append({"type": "text", "delta": m.content})
-                frames.extend(
-                    {
-                        "type": "tool_call",
-                        "id": tc.id,
-                        "name": tc.name,
-                        "kind": tool_kind(tc.name),
-                        "arguments": tc.arguments,
-                    }
-                    for tc in m.tool_calls
-                )
+        cached = self.store.cached_turns(self.session.id)
+        status = _status(cached, self._edited_from)
+        if self.native:
+            records = self.native.message_records(sid)
+            rows: list[dict[str, Any]] = [
+                {"seq": r.seq, "role": r.message.role, "frames": status.get(r.seq, [])}
+                for r in records
+            ]
+            kept = [frame for row in rows for frame in row["frames"]]
+            for record in records:
+                m = record.message
                 if m.finish_reason in INCOMPLETE_FINISH_REASONS:
-                    incomplete = event_frame(
-                        Error(
-                            m.finish_detail
-                            or incomplete_response_message(m.finish_reason),
-                            finish_reason=m.finish_reason,
-                            partial_content=m.content,
-                        )
-                    ).to_wire()
-                    frames.append(incomplete)
-                    kept.append(incomplete)
-            else:
-                frames.append(
-                    {
-                        "type": "tool_result",
-                        "id": m.tool_call_id,
-                        "name": m.name,
-                        "ok": not m.content.startswith("ERROR: "),
-                        "content": m.content,
-                    }
+                    kept.append(_incomplete(record))
+        else:
+            records = [
+                StoredMessage(i, m) for i, m in enumerate(self.agent.context.messages)
+            ]
+            rows, kept = _render_history(records, [], status)
+        if cached != rows:
+            self.store.replace_turns(self.session.id, rows)
+            if self.session.title == "New chat":
+                first = next(
+                    (
+                        r.message
+                        for r in records
+                        if r.message.role == "user" and not r.message.name
+                    ),
+                    None,
                 )
-            for event in events:
-                if event.message_seq != record.seq:
-                    continue
-                if event.kind == "compaction":
-                    frames.extend(
-                        event_frame(UsageReported(u, u.purpose)).to_wire()
-                        for u in getattr(event, "manual_usage", ())
+                if first:
+                    text = (
+                        first.input_text
+                        if first.input_text is not None
+                        else first.content
                     )
-                    # Replay the same short notice, never the stored summary.
-                    try:
-                        summary = CompactionEventPayload.model_validate(event.payload)
-                    except ValueError:
-                        continue
-                    compact = Compacted(
-                        summary.summarized_messages,
-                        summary.before_tokens,
-                        summary.after_tokens,
-                    )
-                    frames.append(event_frame(compact).to_wire())
-                    continue
-                if event.kind == "todo_state":
-                    todos = todos_from_payload(event.payload)
-                    if todos is not None:
-                        frames.append(
-                            {
-                                "type": "todos",
-                                "todos": [item.model_dump() for item in todos],
-                            }
-                        )
-                    continue
-                if event.kind == "turn_stats":
-                    # Anchored to the turn's user row: the same usage frames
-                    # the turn streamed, then its timing.
-                    stats = turn_stats_from_payload(event.payload)
-                    if stats is not None:
-                        frames.extend(
-                            event_frame(UsageReported(usage, usage.purpose)).to_wire()
-                            for usage in stats.usage
-                        )
-                        if stats.delegated:
-                            frames.append(
-                                event_frame(
-                                    DelegatedUsageReported(stats.delegated)
-                                ).to_wire()
-                            )
-                        frames.append(event_frame(TurnStatsReported(stats)).to_wire())
-                    continue
-                frames.append(
-                    {
-                        "type": "notice",
-                        "level": "info",
-                        "text": f"{event.kind}: {event.payload}",
-                    }
-                )
-            status = [f for f in old_status.get(record.seq, []) if f not in frames]
-            frames.extend(status)
-            kept.extend(status)
-            turns.append({"seq": record.seq, "role": m.role, "frames": frames})
-        self.store.replace_turns(self.session.id, turns)
+                    self.session.title = (" ".join(text.split()) or "Attachments")[:80]
+            self.store.save(self.session)
         self._edited_from = None
         return kept
 
@@ -576,7 +504,13 @@ class LingCoreBackend(BackendBase):
         if not native or not session.native_id:
             raise ValueError("forking requires native session history")
         child = native.fork_session(session.native_id, through_seq=through_seq)
-        return self.store.clone(session, child.id, through_seq)
+        try:
+            rec = self.store.clone(session, child.id, through_seq)
+            self.store.own_native(rec, native.db_path)
+            return rec
+        except Exception:
+            native.delete(child.id)
+            raise
 
     async def fork(self, through_seq: int | None) -> SessionRecord:
         return self.fork_stored(self.session, through_seq)
@@ -587,3 +521,138 @@ class LingCoreBackend(BackendBase):
         close = getattr(self.agent, "aclose", None)
         if close is not None:
             await close()
+
+
+def _status(
+    rows: list[dict[str, Any]], before: int | None = None
+) -> dict[int, list[dict[str, Any]]]:
+    return {
+        t["seq"]: [
+            f
+            for f in t["frames"]
+            if f["type"] in STATUS_FRAMES and "partial_content" not in f
+        ]
+        for t in rows
+        if before is None or t["seq"] < before
+    }
+
+
+def _incomplete(record: StoredMessage) -> dict[str, Any]:
+    m = record.message
+    assert m.finish_reason is not None
+    return event_frame(
+        Error(
+            m.finish_detail or incomplete_response_message(m.finish_reason),
+            finish_reason=m.finish_reason,
+            partial_content=m.content,
+        )
+    ).to_wire()
+
+
+def _render_history(
+    records: list[StoredMessage],
+    events: list[Any],
+    old_status: dict[int, list[dict[str, Any]]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    turns = []
+    kept: list[dict[str, Any]] = []
+    for record in records:
+        m = record.message
+        frames: list[dict[str, Any]] = []
+        if m.role == "user":
+            frames.append(
+                {
+                    "type": "user",
+                    "text": m.input_text if m.input_text is not None else m.content,
+                    "name": m.name,
+                    "attachments": [
+                        a.model_dump(exclude={"fallback_text"}) for a in m.attachments
+                    ],
+                }
+            )
+        elif m.role == "assistant":
+            if m.content:
+                frames.append({"type": "text", "delta": m.content})
+            frames.extend(
+                {
+                    "type": "tool_call",
+                    "id": tc.id,
+                    "name": tc.name,
+                    "kind": tool_kind(tc.name),
+                    "arguments": tc.arguments,
+                }
+                for tc in m.tool_calls
+            )
+            if m.finish_reason in INCOMPLETE_FINISH_REASONS:
+                incomplete = _incomplete(record)
+                frames.append(incomplete)
+                kept.append(incomplete)
+        else:
+            frames.append(
+                {
+                    "type": "tool_result",
+                    "id": m.tool_call_id,
+                    "name": m.name,
+                    "ok": not m.content.startswith("ERROR: "),
+                    "content": m.content,
+                }
+            )
+        for event in events:
+            if event.message_seq != record.seq:
+                continue
+            if event.kind == "compaction":
+                frames.extend(
+                    event_frame(UsageReported(u, u.purpose)).to_wire()
+                    for u in getattr(event, "manual_usage", ())
+                )
+                # Replay the same short notice, never the stored summary.
+                try:
+                    summary = CompactionEventPayload.model_validate(event.payload)
+                except ValueError:
+                    continue
+                compact = Compacted(
+                    summary.summarized_messages,
+                    summary.before_tokens,
+                    summary.after_tokens,
+                )
+                frames.append(event_frame(compact).to_wire())
+                continue
+            if event.kind == "todo_state":
+                todos = todos_from_payload(event.payload)
+                if todos is not None:
+                    frames.append(
+                        {
+                            "type": "todos",
+                            "todos": [item.model_dump() for item in todos],
+                        }
+                    )
+                continue
+            if event.kind == "turn_stats":
+                # Anchored to the turn's user row: the same usage frames
+                # the turn streamed, then its timing.
+                stats = turn_stats_from_payload(event.payload)
+                if stats is not None:
+                    frames.extend(
+                        event_frame(UsageReported(usage, usage.purpose)).to_wire()
+                        for usage in stats.usage
+                    )
+                    if stats.delegated:
+                        frames.append(
+                            event_frame(
+                                DelegatedUsageReported(stats.delegated)
+                            ).to_wire()
+                        )
+                    frames.append(event_frame(TurnStatsReported(stats)).to_wire())
+                continue
+            frames.append(
+                {
+                    "type": "notice",
+                    "level": "info",
+                    "text": f"Session event · {event.kind}",
+                }
+            )
+        status = [f for f in old_status.get(record.seq, []) if f not in frames]
+        frames.extend(status)
+        kept.extend(status)
+        turns.append({"seq": record.seq, "role": m.role, "frames": frames})
+    return turns, kept

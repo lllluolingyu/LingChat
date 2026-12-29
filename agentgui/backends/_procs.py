@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 import signal
 from pathlib import Path
+
+from lingcore.cli_environment import cli_environment
 
 
 def resolve_executable(name: str, workspace: str | Path) -> str:
@@ -45,23 +48,50 @@ async def close_process(proc: asyncio.subprocess.Process) -> None:
         kill_group(proc.pid, signal.SIGKILL)
 
 
-async def probe(name: str, args: list[str], workspace: Path) -> tuple[bool, str]:
+async def probe(
+    name: str,
+    args: list[str],
+    workspace: Path,
+    *,
+    executable: str | None = None,
+    timeout: float = 10,
+) -> tuple[bool, str]:
+    """Retain a bounded version prefix. Never display or buffer login output."""
+    version = args in (["--version"], ["-v"])
     try:
-        exe = resolve_executable(name, workspace)
+        exe = executable or resolve_executable(name, workspace)
         proc = await asyncio.create_subprocess_exec(
             exe,
             *args,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
+            env=cli_environment(name),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE if version else asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
             start_new_session=True,
         )
         try:
-            out, _ = await asyncio.wait_for(proc.communicate(), 10)
-            return proc.returncode == 0, out.decode(errors="replace").strip()[:2000]
+            prefix = bytearray()
+            async with asyncio.timeout(timeout):
+                if proc.stdout:
+                    while data := await proc.stdout.read(8192):
+                        prefix.extend(data[: 512 - len(prefix)])
+                code = await proc.wait()
+            if code:
+                return False, "Check the CLI installation and login locally."
+            if not version:
+                return True, "Signed in"
+            match = re.match(
+                rb"(?i)^(?:(?:codex(?:-cli)?|claude(?: code)?|agy|antigravity(?: cli)?) +)?v?"
+                rb"([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})(?=\s|$|[-+])",
+                prefix.strip(),
+            )
+            return True, match[1].decode("ascii") if match else "Version unavailable"
         finally:
             await close_process(proc)
-    except (OSError, ValueError, TimeoutError) as exc:
-        return False, str(exc) or "command timed out"
+    except TimeoutError:
+        return False, "CLI check timed out."
+    except (OSError, ValueError):
+        return False, "Check the CLI installation and PATH outside the workspace."
 
 
 def has_bwrap() -> bool:

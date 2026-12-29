@@ -90,3 +90,17 @@ html[data-theme="light"] {
   --backdrop: rgba(29, 32, 53, 0.34);
   --ring-focus: 0 0 0 2px rgba(82, 98, 168, 0.45);
 }
+
+/* Let the full deletion scope wrap inside a narrow conversation list. */
+.session-item.confirm-delete .session-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#clear-grants[hidden] { display: none; }
+#clear-grants {
+  justify-content: center;
+  margin: 8px 12px 0;
+  font-variant-numeric: tabular-nums;
+}
+#confirm .modal-actions { flex-wrap: wrap; }

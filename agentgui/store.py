@@ -5,13 +5,15 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import tempfile
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, get_args
 from uuid import uuid4
+
+from lingcore.paths import prepare_private_database
 
 from .catalog import ModelEntry
 
@@ -68,27 +70,32 @@ class SessionRecord:
 class Store:
     def __init__(self, path: str | Path | None = None) -> None:
         target = Path(path) if path is not None else state_path()
-        fallback = Path(tempfile.gettempdir()) / "agentgui/sessions.db"
+        self.native_reader: (
+            Callable[[SessionRecord, list[dict[str, Any]]], list[dict[str, Any]]] | None
+        ) = None
+        self._volatile: set[str] = set()
+        self._scratch: sqlite3.Connection | None = None
+        self.temporary = str(target) == ":memory:"
+        opened: sqlite3.Connection | None = None
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            target = fallback
-        try:
-            self.db = sqlite3.connect(target, check_same_thread=False)
+            prepare_private_database(target)
+            opened = sqlite3.connect(target, check_same_thread=False)
+            self._initialize(opened, temporary=self.temporary)
         except (OSError, sqlite3.Error):
-            if target == fallback:
-                raise
-            fallback.parent.mkdir(parents=True, exist_ok=True)
-            self.db = sqlite3.connect(fallback, check_same_thread=False)
-            target = fallback
-        try:
-            target.chmod(0o600)
-        except OSError:
-            # An existing read-only database can still be safely opened when
-            # its mode cannot be changed by this process.
-            pass
-        self.db.row_factory = sqlite3.Row
-        self.db.executescript("""
+            if opened is not None:
+                opened.close()
+            self.temporary = True
+            opened = sqlite3.connect(":memory:", check_same_thread=False)
+            self._initialize(opened, temporary=True)
+        self.db = opened
+
+    @staticmethod
+    def _initialize(db: sqlite3.Connection, *, temporary: bool) -> None:
+        if temporary:
+            db.execute("PRAGMA temp_store=MEMORY")
+            db.execute("PRAGMA max_page_count=16384")
+        db.row_factory = sqlite3.Row
+        db.executescript("""
             PRAGMA journal_mode=WAL;
             PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS sessions (
@@ -97,6 +104,10 @@ class Store:
                 native_id TEXT, parent_id TEXT, created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL, native_model TEXT NOT NULL,
                 options TEXT NOT NULL, model_label TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS native_owners (
+                session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+                native_id TEXT NOT NULL, database_id TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS turns (
                 session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
@@ -113,7 +124,34 @@ class Store:
         """)
 
     def close(self) -> None:
+        if self._scratch is not None:
+            self._scratch.close()
         self.db.close()
+
+    def _for(self, sid: str) -> sqlite3.Connection:
+        if sid in self._volatile:
+            assert self._scratch is not None
+            return self._scratch
+        return self.db
+
+    def keep_in_memory(self, rec: SessionRecord) -> None:
+        if rec.id in self._volatile:
+            return
+        if self._scratch is None:
+            self._scratch = sqlite3.connect(":memory:", check_same_thread=False)
+            self._initialize(self._scratch, temporary=True)
+        self._insert(self._scratch, rec)
+        self._volatile.add(rec.id)
+
+    @staticmethod
+    def _insert(db: sqlite3.Connection, rec: SessionRecord) -> None:
+        values = asdict(rec)
+        values["options"] = json.dumps(rec.options)
+        with db:
+            db.execute(
+                "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                tuple(values.values()),
+            )
 
     def create(
         self,
@@ -124,6 +162,7 @@ class Store:
         native_id: str | None = None,
         parent_id: str | None = None,
         title: str = "New chat",
+        persistent: bool = True,
     ) -> SessionRecord:
         root = Path(workspace).expanduser().resolve()
         if not root.is_dir():
@@ -146,23 +185,22 @@ class Store:
             deepcopy(entry.options),
             entry.label,
         )
-        values = asdict(rec)
-        values["options"] = json.dumps(rec.options)
-        with self.db:
-            self.db.execute(
-                "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                tuple(values.values()),
-            )
+        if persistent:
+            self._insert(self.db, rec)
+        else:
+            self.keep_in_memory(rec)
         return rec
 
     def get(self, sid: str) -> SessionRecord | None:
-        row = self.db.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+        db = self._for(sid)
+        row = db.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
         return None if row is None else _session(row)
 
     def save(self, rec: SessionRecord) -> None:
+        db = self._for(rec.id)
         rec.updated_at = now()
-        with self.db:
-            self.db.execute(
+        with db:
+            db.execute(
                 "UPDATE sessions SET title=?, native_id=?, options=?, updated_at=? WHERE id=?",
                 (
                     rec.title,
@@ -173,19 +211,62 @@ class Store:
                 ),
             )
 
+    def own_native(self, rec: SessionRecord, path: Path) -> None:
+        """Only new native conversations created here acquire this link."""
+        if rec.backend != "lingcore" or not rec.native_id:
+            raise ValueError("Expected a new LingCore conversation")
+        info = path.stat()
+        db = self._for(rec.id)
+        with db:
+            db.execute(
+                "INSERT INTO native_owners VALUES(?,?,?)",
+                (rec.id, rec.native_id, f"{info.st_dev}:{info.st_ino}"),
+            )
+
+    def owns_native(self, rec: SessionRecord, path: Path | None = None) -> bool:
+        db = self._for(rec.id)
+        row = db.execute(
+            "SELECT database_id FROM native_owners WHERE session_id=? AND native_id=?",
+            (rec.id, rec.native_id),
+        ).fetchone()
+        if not row:
+            return False
+        if path is None:
+            return True
+        info = path.stat()
+        return bool(
+            row[0] == f"{info.st_dev}:{info.st_ino}"
+            and not db.execute(
+                "SELECT 1 FROM sessions WHERE backend='lingcore' AND native_id=? AND id!=? LIMIT 1",
+                (rec.native_id, rec.id),
+            ).fetchone()
+        )
+
     def list_sessions(self) -> list[dict[str, Any]]:
-        rows = self.db.execute(
-            "SELECT s.*, (SELECT count(*) FROM turns WHERE session_id=s.id) AS n"
+        query = (
+            "SELECT s.*, (SELECT count(*) FROM turns WHERE session_id=s.id) AS n,"
+            " EXISTS(SELECT 1 FROM native_owners o WHERE o.session_id=s.id AND o.native_id=s.native_id) AS owned"
             " FROM sessions s ORDER BY updated_at DESC"
         )
+        rows = [
+            row for row in self.db.execute(query) if row["id"] not in self._volatile
+        ]
+        if self._scratch is not None:
+            rows.extend(self._scratch.execute(query))
+            rows.sort(key=lambda row: row["updated_at"], reverse=True)
         return [
-            {**_session(row, frozenset({"n"})).to_wire(), "message_count": row["n"]}
+            {
+                **_session(row, frozenset({"n", "owned"})).to_wire(),
+                "message_count": row["n"],
+                "owns_native": bool(row["owned"]),
+            }
             for row in rows
         ]
 
     def next_seq(self, sid: str) -> int:
+        db = self._for(sid)
         return int(
-            self.db.execute(
+            db.execute(
                 "SELECT coalesce(max(seq), -1)+1 FROM turns WHERE session_id=?", (sid,)
             ).fetchone()[0]
         )
@@ -193,17 +274,19 @@ class Store:
     def put_turn(
         self, sid: str, seq: int, role: str, frames: list[dict[str, Any]]
     ) -> None:
-        with self.db:
-            self.db.execute(
+        db = self._for(sid)
+        with db:
+            db.execute(
                 "INSERT OR REPLACE INTO turns VALUES (?,?,?,?,?)",
                 (sid, seq, role, json.dumps(frames), now()),
             )
-            self.db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now(), sid))
+            db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now(), sid))
 
     def append_frame(self, sid: str, seq: int, msg: dict[str, Any]) -> None:
         """Append a transcript frame, merging it into a preceding same-kind delta."""
-        with self.db:
-            row = self.db.execute(
+        db = self._for(sid)
+        with db:
+            row = db.execute(
                 "SELECT frames_json FROM turns WHERE session_id=? AND seq=?",
                 (sid, seq),
             ).fetchone()
@@ -220,29 +303,38 @@ class Store:
                 last["delta"] += msg["delta"]
             else:
                 frames.append(msg)
-            self.db.execute(
+            db.execute(
                 "UPDATE turns SET frames_json=? WHERE session_id=? AND seq=?",
                 (json.dumps(frames), sid, seq),
             )
 
     def turns(self, sid: str) -> list[dict[str, Any]]:
+        rows = self.cached_turns(sid)
+        if self.native_reader is not None and sid not in self._volatile:
+            rec = self.get(sid)
+            if rec and rec.backend == "lingcore" and rec.native_id:
+                return self.native_reader(rec, rows)
+        return rows
+
+    def cached_turns(self, sid: str) -> list[dict[str, Any]]:
+        db = self._for(sid)
         return [
             {"seq": r["seq"], "role": r["role"], "frames": json.loads(r["frames_json"])}
-            for r in self.db.execute(
+            for r in db.execute(
                 "SELECT * FROM turns WHERE session_id=? ORDER BY seq", (sid,)
             )
         ]
 
     def truncate(self, sid: str, seq: int) -> None:
-        with self.db:
-            self.db.execute(
-                "DELETE FROM turns WHERE session_id=? AND seq>=?", (sid, seq)
-            )
+        db = self._for(sid)
+        with db:
+            db.execute("DELETE FROM turns WHERE session_id=? AND seq>=?", (sid, seq))
 
     def replace_turns(self, sid: str, turns: list[dict[str, Any]]) -> None:
-        with self.db:
-            self.db.execute("DELETE FROM turns WHERE session_id=?", (sid,))
-            self.db.executemany(
+        db = self._for(sid)
+        with db:
+            db.execute("DELETE FROM turns WHERE session_id=?", (sid,))
+            db.executemany(
                 "INSERT INTO turns VALUES (?,?,?,?,?)",
                 [
                     (sid, t["seq"], t["role"], json.dumps(t["frames"]), now())
@@ -251,7 +343,7 @@ class Store:
             )
 
     def append_status(self, sid: str, frames: list[dict[str, Any]]) -> None:
-        turns = self.turns(sid)
+        turns = self.cached_turns(sid)
         if not frames or not turns:
             return
         last = turns[-1]
@@ -283,17 +375,18 @@ class Store:
         )
         turns = [
             t
-            for t in self.turns(rec.id)
+            for t in self.cached_turns(rec.id)
             if through_seq is None or t["seq"] <= through_seq
         ]
         self.replace_turns(child.id, turns)
         return child
 
     def delete(self, sid: str) -> bool:
-        with self.db:
-            return (
-                self.db.execute("DELETE FROM sessions WHERE id=?", (sid,)).rowcount > 0
-            )
+        db = self._for(sid)
+        with db:
+            deleted = db.execute("DELETE FROM sessions WHERE id=?", (sid,)).rowcount > 0
+        self._volatile.discard(sid)
+        return deleted
 
 
 def _session(row: sqlite3.Row, exclude: frozenset[str] = frozenset()) -> SessionRecord:

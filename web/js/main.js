@@ -21,6 +21,7 @@ import {
   initConnection,
   resetConfirms,
   showConfirm,
+  showGrants,
   socketOpen,
   suspendReconnect,
   wsSend,
@@ -202,7 +203,11 @@ function handle(msg) {
       }
       updateSendState();
       break;
+    case "command_grants":
+      showGrants(msg.count);
+      break;
     case "hello": {
+      showGrants(msg.command_grants);
       connected = true;
       modelPicker.update(msg.picker);
       selectInbox(msg.home_inbox ? "/api/home/inbox" : null);
@@ -313,7 +318,7 @@ function handle(msg) {
       break;
     case "confirm":
       hideTyping();
-      showConfirm(msg.command, msg.id, msg.allowlist_pattern, msg.runner, msg.kind);
+      showConfirm(msg.command, msg.id, msg.allowlist_pattern, msg.runner, msg.kind, msg.network);
       break;
     case "shell_allowlist":
       if (msg.added && msg.pattern) {

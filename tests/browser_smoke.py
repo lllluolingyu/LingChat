@@ -1,7 +1,7 @@
 """Real-browser regression checks run in CI; see README for the local command.
 
 Serve the real ES modules/CSS with the production CSP through Playwright routes,
-while replacing only HTTP transcript data and the WebSocket transport.
+then use real loopback servers for sign-in, reconnect and approval controls.
 """
 
 import asyncio
@@ -17,71 +17,6 @@ from playwright.async_api import async_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def history(gui):
-    messages = []
-    turns = []
-    for index in range(20):
-        seq = index * 3
-        text = f"Question {index}\n" + "line\n" * 4
-        answer = f"Answer {index}\n" + "more detail\n" * 8
-        messages.extend(
-            [
-                {"seq": seq, "role": "user", "text": text},
-                {
-                    "seq": seq + 1,
-                    "role": "assistant",
-                    "text": answer,
-                    "tool_calls": [
-                        {
-                            "id": f"tool-{index}",
-                            "name": "read_file",
-                            "arguments": {"path": "test.txt"},
-                        }
-                    ],
-                },
-                {
-                    "seq": seq + 2,
-                    "role": "tool",
-                    "id": f"tool-{index}",
-                    "name": "read_file",
-                    "ok": True,
-                    "content": "tool output\n" * 10,
-                },
-            ]
-        )
-        turns.extend(
-            [
-                {"seq": seq, "frames": [{"type": "user", "text": text}]},
-                {
-                    "seq": seq + 1,
-                    "frames": [
-                        {"type": "thinking", "delta": "Thinking through this\n" * 5},
-                        {"type": "text", "delta": answer},
-                        {
-                            "type": "tool_call",
-                            "id": f"tool-{index}",
-                            "name": "read_file",
-                            "arguments": {"path": "test.txt"},
-                        },
-                        {
-                            "type": "tool_result",
-                            "id": f"tool-{index}",
-                            "name": "read_file",
-                            "ok": True,
-                            "content": "tool output\n" * 10,
-                            "diff": "--- a/test.txt\n+++ b/test.txt\n@@ -1 +1 @@\n-old\n+new",
-                        },
-                    ],
-                },
-            ]
-        )
-    return (
-        {"title": "Browser regression", "turns": turns}
-        if gui
-        else {"title": "Browser regression", "messages": messages, "events": []}
-    )
-
-
 async def wait(page, expression):
     # CDP evaluate works under CSP; Playwright's wait_for_function uses eval.
     deadline = time.monotonic() + 10
@@ -93,11 +28,11 @@ async def wait(page, expression):
 
 
 async def check(browser, gui):
-    sys.path.insert(0, str(ROOT))
     from lingchat._web import CONTENT_SECURITY_POLICY
     from tests.browser_delivery import check_delivery
     from tests.browser_edit import check_edit
     from tests.browser_health import HEALTHY, check_health
+    from tests.browser_history import history
     from tests.browser_models import check_models
     from tests.browser_steering import check_steering
 
@@ -141,8 +76,9 @@ async def check(browser, gui):
       addEventListener('securitypolicyviolation', event => __csp.push(event.violatedDirective));
       window.WebSocket = class extends EventTarget {
         static CONNECTING = 0; static OPEN = 1; static CLOSED = 3;
-        constructor(url) {
-          super(); this.url = url; this.readyState = 0; __sockets.push(this);
+        constructor(url, protocols) {
+          super(); this.url = url; this.protocols = protocols;
+          this.readyState = 0; __sockets.push(this);
           setTimeout(() => {
             this.readyState = 1; this.dispatchEvent(new Event('open'));
             const session = new URL(url).searchParams.get('session') || 'session-a';
@@ -169,11 +105,18 @@ async def check(browser, gui):
     history_requested = asyncio.Event()
     forks = []
 
+    auth = "x-agentgui-token" if gui else "x-lingchat-token"
+
     async def serve(route):
         from urllib.parse import urlsplit
 
         path = urlsplit(route.request.url).path
-        if path == "/api/superagent":
+        if path == "/api/ws-ticket":
+            assert route.request.method == "POST"
+            assert route.request.headers.get(auth) == "browser-test"
+            assert "browser-test" not in route.request.url
+            await route.fulfill(json={"ticket": "short-lived"})
+        elif path == "/api/superagent":
             await route.fulfill(json={"enabled": False, "tickets": []})
         elif path.endswith("/home/inbox"):
             await route.fulfill(
@@ -259,8 +202,14 @@ async def check(browser, gui):
             )
 
     await page.route("http://lingchat.test/**", serve)
+    await page.add_init_script(f"sessionStorage.setItem('{auth[2:]}', 'browser-test')")
     await page.goto("http://lingchat.test/#session-a")
     await wait(page, "document.querySelectorAll('.tool-card').length === 20")
+    assert await page.evaluate(
+        """() => __sockets.length > 0 && __sockets.every(socket =>
+          !socket.url.includes("browser-test") && !socket.url.includes("short-lived")
+          && socket.protocols.join() === "lingchat.v2,ticket.short-lived")"""
+    )
     if not gui:
         await check_health(page)
     await check_models(page, hello)
@@ -673,6 +622,9 @@ async def check(browser, gui):
 
 
 async def main():
+    sys.path.insert(0, str(ROOT))
+    from tests.browser_login import check_login
+
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(
             headless=True, executable_path=os.environ.get("CHROMIUM_EXECUTABLE")
@@ -680,6 +632,8 @@ async def main():
         try:
             await check(browser, False)
             await check(browser, True)
+            await check_login(browser, False)
+            await check_login(browser, True)
         finally:
             await browser.close()
 

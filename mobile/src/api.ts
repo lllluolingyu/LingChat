@@ -3,6 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 import { api, validLink, channelTarget, relayTarget, type Link } from './protocol';
 import { updatePreview } from './preview';
 import { connection } from './connection';
+import { migrateSavedLink } from './hybrid';
 import { encryptedRequest } from './encrypted';
 
 export class ApiError extends Error {
@@ -75,6 +76,12 @@ export async function loadLink(): Promise<Link | null> {
   if (!raw) return null;
   const parsed = JSON.parse(raw);
   if (!validLink(parsed)) throw new Error('Invalid saved connection');
+  migrateSavedLink(parsed, (updated) => {
+    // One-time atomic update before credentials leave this phone. A delayed
+    // handshake must never bring back a removed or replaced credential.
+    if (SecureStore.getItem(slot) !== raw) throw new Error('Saved link changed');
+    SecureStore.setItem(slot, JSON.stringify(updated), options);
+  });
   return parsed;
 }
 export const saveLink = (link: Link) =>

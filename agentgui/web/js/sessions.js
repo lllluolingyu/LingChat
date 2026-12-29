@@ -35,7 +35,7 @@ const menuBtn = $("menu-btn");
 const sidebarClose = $("sidebar-close");
 const backdrop = $("backdrop");
 
-let sessionId = (location.hash || "").replace(/^#/, "") || null;
+let sessionId = /^#(?:token|entry)=/.test(location.hash) ? null : location.hash.slice(1) || null;
 let pendingForkEdit = null; // {session, seq, text}; consumed after fork reconnect
 
 // Monotonic guard for async thread loads: each loadThread() invalidates every
@@ -102,6 +102,7 @@ export async function refreshSessions() {
     renderSessionsDisabled(data.notice);
     return data;
   }
+  if (data.temporary) $("temporary-history").hidden = false;
   listedSessions = data.sessions;
   renderSessionList(listedSessions);
   const current = data.sessions.find((s) => s.id === sessionId);
@@ -223,7 +224,7 @@ function sessionItem(s) {
     e.stopPropagation();
     if (!item.classList.contains("confirm-delete")) {
       item.classList.add("confirm-delete");
-      title.textContent = t("sessions.delete_confirm");
+      title.textContent = t(s.owns_native ? "sessions.delete_owned" : "sessions.delete_confirm");
       del.title = t("sessions.delete_again");
       del.setAttribute("aria-label", del.title);
       setTimeout(() => {
@@ -233,7 +234,7 @@ function sessionItem(s) {
           del.title = t("sessions.delete");
           del.setAttribute("aria-label", del.title);
         }
-      }, 3200);
+      }, 6500);
       return;
     }
     deleteSession(s.id);

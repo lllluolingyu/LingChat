@@ -158,7 +158,9 @@ def test_transcript_trims_non_images_and_downloads_exact_bytes(tmp_path):
     headers = {"X-LingChat-Token": "secret"}
 
     with TestClient(app) as client:
-        with client.websocket_connect("/ws?token=secret") as ws:
+        with client.websocket_connect(
+            "/ws", headers={"X-LingChat-Token": "secret"}
+        ) as ws:
             session_id = ws.receive_json()["session"]
             ws.send_json(
                 {"type": "user", "text": "store these", "attachments": attachments}

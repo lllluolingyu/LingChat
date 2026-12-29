@@ -12,14 +12,11 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from fastapi import (
     Depends,
     FastAPI,
-    Header,
     HTTPException,
-    Query,
     WebSocket,
     WebSocketDisconnect,
 )
@@ -30,9 +27,11 @@ from lingcore.sessions import SessionStore
 from pydantic import BaseModel, Field, StrictInt
 
 from lingchat._web import install_browser_assets
+from lingchat.browser_access import BrowserAccess
 from lingchat.home import InboxAction, inbox
 
 from .attachments import content_disposition, display_turns
+from .backends._errors import public_error
 from .backends.agy_backend import AgyBackend
 from .backends.base import AgentBackend
 from .backends.codex_backend import CodexBackend
@@ -97,6 +96,7 @@ def create_app(
     models_catalog = catalog or Catalog.load(config)
     store = Store(store_path)
     profiles = ProfileCache()
+    store.native_reader = profiles.read_history
     token = auth_token or secrets.token_urlsafe(32)
     attached: dict[str, ChatConnection | None] = {}
     shutting_down = False
@@ -132,15 +132,8 @@ def create_app(
     app.state.store = store
     app.state.sessions = attached
 
-    def token_ok(value: str | None) -> bool:
-        return not require_auth or bool(value and secrets.compare_digest(value, token))
-
-    async def auth(
-        x_agentgui_token: str | None = Header(default=None),
-        token_q: str | None = Query(default=None, alias="token"),
-    ) -> None:
-        if not token_ok(x_agentgui_token or token_q):
-            raise HTTPException(401, "invalid or missing token")
+    access = BrowserAccess(app, "x-agentgui-token", token if require_auth else None)
+    auth = access.require_header
 
     def get(sid: str) -> SessionRecord:
         rec = store.get(sid)
@@ -213,7 +206,11 @@ def create_app(
 
     @app.get("/api/sessions", dependencies=[Depends(auth)])
     async def sessions() -> dict[str, Any]:
-        return {"enabled": True, "sessions": store.list_sessions()}
+        return {
+            "enabled": True,
+            "sessions": store.list_sessions(),
+            "temporary": store.temporary,
+        }
 
     @app.post("/api/sessions", dependencies=[Depends(auth)])
     async def create_session(body: SessionCreate) -> dict[str, Any]:
@@ -230,7 +227,12 @@ def create_app(
                 ):
                     profile.workspace_path().mkdir(parents=True, exist_ok=True)
             if body.fork_native_id is None:
-                rec = store.create(entry, body.workspace, body.autonomy)
+                rec = store.create(
+                    entry,
+                    body.workspace,
+                    body.autonomy,
+                    persistent=entry.backend != "lingcore" or profile.sessions.enabled,
+                )
             else:
                 native = home_sessions(body.model_id)
                 source = native.get(body.fork_native_id)
@@ -245,6 +247,7 @@ def create_app(
                         native_id=forked.id,
                         title=forked.title,
                     )
+                    store.own_native(rec, native.db_path)
                 except Exception:
                     native.delete(forked.id)
                     raise
@@ -307,6 +310,26 @@ def create_app(
                 await conn.close()
             finally:
                 attached.pop(sid, None)
+        rec = get(sid)
+        if rec.backend == "lingcore" and rec.native_id and store.owns_native(rec):
+            # A legacy/imported row is a view only. Never infer ownership
+            # from matching titles, native IDs or profile names.
+            attached[sid] = None
+            try:
+                _, native = profiles.get(rec.options["profile"])
+                if native is None or not store.owns_native(rec, native.db_path):
+                    raise HTTPException(
+                        409, "The original history store is unavailable or shared."
+                    )
+                await asyncio.to_thread(
+                    native.delete, rec.native_id, workspace=Path(rec.workspace)
+                )
+            except (SessionBusyError, SessionError, ConfigError, OSError):
+                raise HTTPException(
+                    409, "The original chat is in use or unavailable."
+                ) from None
+            finally:
+                attached.pop(sid, None)
         if not store.delete(sid):
             raise HTTPException(404, "unknown session")
         return {"ok": True}
@@ -336,7 +359,7 @@ def create_app(
                 raise ValueError("this backend cannot fork sessions")
             return (await backend.fork(body.through_seq)).to_wire()
         except Exception as exc:
-            raise HTTPException(409, str(exc)) from None
+            raise HTTPException(409, public_error(exc)) from None
         finally:
             if conn:
                 conn.forking = False
@@ -374,26 +397,10 @@ def create_app(
         raise HTTPException(404, "attachment not found")
 
     @app.websocket("/ws")
-    async def websocket(
-        ws: WebSocket, session: str | None = None, token: str | None = None
-    ) -> None:
-        # --allow-remote changes binding only; it never disables Origin checks.
-        origin = ws.headers.get("origin")
-        scheme = "https" if ws.url.scheme in {"https", "wss"} else "http"
-        try:
-            parsed = urlsplit(origin) if origin is not None else None
-            origin_ok = parsed is None or (
-                parsed.scheme == scheme and parsed.netloc == ws.headers.get("host")
-            )
-        except ValueError:
-            origin_ok = False
-        if not origin_ok:
-            await ws.close(code=4403)
+    async def websocket(ws: WebSocket, session: str | None = None) -> None:
+        if not await access.authorize(ws, session):
             return
-        if not token_ok(token or ws.headers.get("x-agentgui-token")):
-            await ws.close(code=4401)
-            return
-        await ws.accept()
+        await ws.accept(subprotocol=getattr(ws.state, "browser_protocol", None))
         if shutting_down:
             await ws.close(code=1012)
             return
@@ -456,7 +463,7 @@ def create_app(
                 message = (
                     "Check the LingCore profile with lingcore doctor and restart AgentGUI."
                     if isinstance(exc, ConfigError)
-                    else str(exc)
+                    else public_error(exc)
                 )
                 await ws.send_json(frame("error", message=message).to_wire())
                 await ws.close(code=4411)

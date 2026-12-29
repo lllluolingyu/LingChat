@@ -141,7 +141,9 @@ async def serve_stream(
                 if ident <= last or request.get("path") in ("/claim", "/exchange"):
                     raise ValueError
                 last = ident
-                scope, body = host._scope({**request, "token": token})
+                scope, body = host._scope(
+                    {**request, "token": token}, hybrid_channel=channel.hybrid
+                )
                 if scope["type"] == "websocket":
                     await detach()
                     viewer = _Viewer(channel, request)
@@ -167,3 +169,59 @@ async def serve_stream(
             del packet
     finally:
         await detach()
+
+
+# Only these fields are meaningful to the paired client. In particular,
+# progress payloads are arbitrary plugin data, even on an otherwise safe tool.
+_FRAME_FIELDS: dict[str, str] = {
+    "hello": "session title profile_id can_steer commands picker can_select_model "
+    "turn_id queued_steer active_command last_client_id recent_client_ids running",
+    "confirm": "id command kind runner network",
+    "tool_call": "id name",
+    "tool_result": "id name ok",
+    "text": "text",
+    "final": "text seq command status",
+    "error": "message",
+    "usage": "model input output cached reasoning scope cache_in_input purpose",
+    "timing": "started_at ended_at elapsed_ms model_ms",
+    "stream_retry": "attempt max_attempts discarded_chars",
+    "delivery": "client_id state",
+    "cancelled": "steered",
+    "turn_end": "last_client_id",
+    "steer_started": "client_id",
+    "steer_queued": "client_id text",
+    "steer_received": "client_id",
+    "steer_returned": "client_id text",
+    "steer_rejected": "client_id",
+    "model_state": "picker error",
+    "monitor": "turn_id",
+    "turn_busy": "",
+    "upload_accepted": "",
+    "home_inbox": "",
+    "stop_ignored": "",
+}
+
+
+def mobile_frame(
+    wire: dict[str, Any], session: str | None = None, cursor: str | None = None
+) -> dict[str, Any] | None:
+    """Project at send time. Keep the desktop replay and pending decisions intact."""
+    kind = wire.get("type", "")
+    if kind not in _FRAME_FIELDS:
+        return None
+    frame = {"type": kind}
+    frame.update({k: wire[k] for k in _FRAME_FIELDS[kind].split() if k in wire})
+    if (
+        kind in ("hello", "monitor", "steer_started")
+        and wire.get("history") is not None
+    ):
+        frame["history"] = wire["history"]
+        mobile_hello(frame, session, cursor if kind == "hello" else None)
+    if kind == "hello":
+        for field in ("replay", "approvals"):
+            frame[field] = [
+                view
+                for item in wire.get(field, [])
+                if (view := mobile_frame(item)) is not None
+            ]
+    return frame

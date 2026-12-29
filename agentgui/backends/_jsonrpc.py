@@ -7,6 +7,9 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from lingcore.cli_environment import cli_environment
+
+from ._errors import CliFailure, cli_failure
 from ._procs import close_process
 
 RequestHandler = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -41,14 +44,14 @@ class JsonRpc:
         self.proc = await asyncio.create_subprocess_exec(
             *command,
             cwd=cwd,
+            env=cli_environment("agy" if self.jsonrpc2 else "codex"),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
             start_new_session=True,
             limit=64 * 1024 * 1024,
         )
         self._task(self._read())
-        self._task(self._stderr())
 
     async def send(self, msg: dict[str, Any]) -> None:
         if not self.proc or not self.proc.stdin or self.closed:
@@ -78,8 +81,11 @@ class JsonRpc:
             reply = {"id": msg["id"], "result": result}
         except asyncio.CancelledError:
             return
-        except Exception as exc:
-            reply = {"id": msg["id"], "error": {"code": -32601, "message": str(exc)}}
+        except Exception:
+            reply = {
+                "id": msg["id"],
+                "error": {"code": -32601, "message": "Request unavailable"},
+            }
         try:
             await self.send(reply)
         except (OSError, RuntimeError):
@@ -101,10 +107,10 @@ class JsonRpc:
                     fut = self.pending.get(msg["id"])
                     if fut and not fut.done():
                         if "error" in msg:
-                            fut.set_exception(RuntimeError(str(msg["error"])))
+                            fut.set_exception(cli_failure(msg["error"]))
                         else:
                             fut.set_result(msg.get("result", {}))
-            raise RuntimeError(f"{self.peer} exited")
+            raise CliFailure(f"{self.peer} exited. Reopen this chat.")
         except asyncio.CancelledError:
             return
         except Exception as exc:
@@ -113,19 +119,6 @@ class JsonRpc:
                 if not fut.done():
                     fut.set_exception(exc)
             await self.notifications.put(exc)
-
-    async def _stderr(self) -> None:
-        assert self.proc and self.proc.stderr
-        try:
-            while line := await self.proc.stderr.readline():
-                self.on_notification(
-                    {
-                        "method": "stderr",
-                        "params": {"text": line.decode(errors="replace").strip()},
-                    }
-                )
-        except (asyncio.CancelledError, ValueError):
-            return
 
     async def close(self) -> None:
         self.closed = True

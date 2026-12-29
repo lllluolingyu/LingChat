@@ -16,7 +16,7 @@ export function ModelSetup({
   start,
   pending,
 }: {
-  setup: { choices: ModelOption[]; history: boolean; requiresConsent: boolean };
+  setup: { choices: ModelOption[]; history: boolean; requiresConsent: boolean; reason?: 'changed' | 'unknown' };
   start: (name?: string) => void;
   pending: boolean;
 }) {
@@ -30,10 +30,14 @@ export function ModelSetup({
           ? 'Confirm where to send this chat'
           : 'The selected model is unavailable'}
       </Text>
-      {setup.requiresConsent && (
+      {(setup.requiresConsent || setup.reason) && (
         <Text style={S.body}>
-          The previous destination is unknown or has changed. Review the model before sharing this
-          conversation.
+          {setup.reason === 'changed'
+            ? 'The saved model destination changed. '
+            : setup.reason === 'unknown'
+              ? 'This older chat has no recorded model destination. '
+              : ''}
+          Check the provider before sharing this conversation.
         </Text>
       )}
       {setup.history && <Text style={S.body}>Your saved chat is unchanged.</Text>}

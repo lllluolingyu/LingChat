@@ -100,7 +100,9 @@ def test_host_gate_stops_new_work_only_when_all_channels_are_idle(
         with activity.admit() as admitted:
             assert not admitted
         with pytest.raises(WebSocketDisconnect) as raised:
-            with c.websocket_connect("/ws?token=browser-only") as ws:
+            with c.websocket_connect(
+                "/ws", headers={"X-LingChat-Token": "browser-only"}
+            ) as ws:
                 ws.receive_json()
         assert raised.value.code == 1012
         assert c.get(HEALTH, headers=OWNER).status_code == 200

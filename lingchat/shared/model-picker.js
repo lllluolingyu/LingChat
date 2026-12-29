@@ -13,10 +13,14 @@ function statusLabel(status) {
 }
 
 function setupHint(setup) {
-  if (setup.requires_consent) return tr(
-    "The previous destination is unknown or has changed. Review the model before sharing this conversation.",
-    "之前的模型服务地址未知或已更改。请在共享此对话前确认模型。",
+  if (setup.destination_reason === "changed") return tr(
+    "The saved model destination changed. Check the provider before sharing this conversation.",
+    "已保存的模型服务已变更。请在共享此对话前确认服务提供商。",
   );
+  if (setup.requires_consent) return setup.destination_reason === "unknown" ? tr(
+    "This older chat has no recorded model destination. Check the provider before sharing it.",
+    "此旧对话没有记录之前的模型服务。请在共享前确认服务提供商。",
+  ) : tr("Check the provider before sharing this conversation.", "请在共享此对话前确认服务提供商。");
   if (!zh()) return setup.hint || "Check the profile on your computer.";
   if (setup.key_env) return "请设置 " + setup.key_env + "。配置目录的 .env 文件优先于系统环境变量，空值也会覆盖系统设置。";
   const problem = setup.choices.find((item) => item.name === setup.unavailable);
@@ -32,7 +36,7 @@ function setupHint(setup) {
 }
 
 function destination(choice) {
-  return [...new Set([choice.name, choice.model, choice.backend].filter(Boolean))].join(" · ");
+  return [...new Set([choice.name, choice.model, choice.provider || choice.backend].filter(Boolean))].join(" · ");
 }
 
 function confirmSwitch(name) {

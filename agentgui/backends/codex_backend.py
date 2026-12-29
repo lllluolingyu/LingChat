@@ -11,6 +11,7 @@ from agentgui.protocol import ApprovalRequest, Frame, frame, tool_kind
 from agentgui.store import SessionRecord, Store
 from agentgui.usage import model_usage, usage_frame
 
+from ._errors import cli_failure
 from ._jsonrpc import JsonRpc
 from ._procs import resolve_executable
 from .base import ApproveFn, BackendBase, Capabilities, UserTurn
@@ -104,14 +105,30 @@ class CodexBackend(BackendBase):
             or params.get("reason")
             or json.dumps(item or params, ensure_ascii=False)
         )
+        offered = params.get("availableDecisions")
+        session_allowed = self.session.autonomy == "edit" and (
+            offered is None
+            or isinstance(offered, list)
+            and "acceptForSession" in offered
+        )
+        if offered is not None and (
+            not isinstance(offered, list) or "accept" not in offered
+        ):
+            return {"decision": "decline"}
         answer = await self.approve(
             ApprovalRequest(
                 kind,
                 "Run shell command?" if kind == "shell" else "Apply file changes?",
                 detail,
                 diff=diff,
+                scope="native" if session_allowed else None,
+                options=["once", "session", "deny"]
+                if session_allowed
+                else ["once", "deny"],
             )
         )
+        if self.stopping or (answer == "session" and not session_allowed):
+            return {"decision": "decline"}
         return {
             "decision": {
                 "once": "accept",
@@ -264,21 +281,17 @@ class CodexBackend(BackendBase):
                         yield frame("cancelled")
                     elif turn["status"] == "failed":
                         error = turn.get("error") or {}
-                        yield frame(
-                            "error", message=error.get("message", "Codex turn failed")
-                        )
+                        yield frame("error", message=str(cli_failure(error)))
                     else:
                         yield frame("final", content="")
                     break
                 elif method == "error":
                     error = p.get("error", {})
-                    text = error.get("message", str(error))
+                    text = str(cli_failure(error))
                     if p.get("willRetry"):
                         yield frame("notice", level="warning", text=text)
                     else:
                         yield frame("error", message=text)
-                elif method == "stderr":
-                    yield frame("notice", level="info", text=p["text"])
         finally:
             self.turn_id = None
             self.task = None

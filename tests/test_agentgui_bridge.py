@@ -96,6 +96,7 @@ async def test_approval_is_explicit_and_keyed(app_factory, answer, approved):
             {"text": "done"},
         ],
         ["run_shell"],
+        autonomy="edit",
     )
     async with Socket(app, rec.id) as ws:
         await ws.recv()
@@ -359,8 +360,13 @@ async def test_background_process_approval_never_offers_session_scope():
 
     # Only the confirmation framing is under test, so skip session start-up.
     backend = LingCoreBackend.__new__(LingCoreBackend)
-    backend.shell_commands = {"npm run dev"}
-    backend.process_commands = {"npm run dev"}
+    from types import SimpleNamespace
+
+    from lingcore.permissions import confirm_command
+    from lingcore.tools import ToolContext
+
+    ctx = ToolContext(Path.cwd(), confirm=backend.confirm)
+    backend.agent = SimpleNamespace(tool_ctx=ctx)
     backend.options = {}
     seen = []
 
@@ -369,7 +375,9 @@ async def test_background_process_approval_never_offers_session_scope():
         return "session"
 
     backend.approve = approve
-    assert await backend.confirm("npm run dev")
+    assert not await confirm_command(
+        ctx, "process_start", "npm run dev", "bubblewrap", False
+    )
     (request,) = seen
     assert request.title == "Start background process?" and request.kind == "shell"
     assert request.options == ["once", "deny"]

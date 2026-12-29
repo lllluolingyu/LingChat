@@ -81,7 +81,7 @@ class AgyBackend(BackendBase):
                 {
                     "protocolVersion": 1,
                     "clientCapabilities": {},
-                    "clientInfo": {"name": "agentgui", "version": "0.8.3"},
+                    "clientInfo": {"name": "agentgui", "version": "0.8.4"},
                 },
             )
             if info["protocolVersion"] != 1:
@@ -273,7 +273,9 @@ class AgyBackend(BackendBase):
             elif reason == "end_turn":
                 yield frame("final", content="")
             else:
-                yield frame("error", message=f"Antigravity stopped: {reason}")
+                yield frame(
+                    "error", message="Antigravity stopped before completing the turn."
+                )
         finally:
             self.task = None
             self.updates = None

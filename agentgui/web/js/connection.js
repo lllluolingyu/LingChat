@@ -8,6 +8,7 @@
 // message, refreshing the composer when connectivity flips) are injected via
 // initConnection() so this module imports nothing that imports it back.
 
+import { browserAccess } from "/shared/browser-auth.js";
 import { abandonStreaming, hideTyping } from "./thread.js";
 import { t } from "./i18n.js";
 
@@ -23,35 +24,9 @@ const confirmAllow = $("confirm-allow");
 const confirmAllowSession = $("confirm-allow-session");
 const confirmDeny = $("confirm-deny");
 
-// Per-launch auth token: taken from the page URL (?token=...) the server
-// prints at startup, and sent on every WebSocket handshake and REST call.
-// Persisted to sessionStorage so this tab survives reloads after the token
-// is scrubbed from the URL — and scrubbed eagerly (only once safely stored)
-// so the address bar / history / screenshots don't carry it around.
-const AUTH_TOKEN = (() => {
-  const fromUrl = new URLSearchParams(location.search).get("token") || "";
-  if (fromUrl) {
-    try {
-      sessionStorage.setItem("agentgui-token", fromUrl);
-      history.replaceState(null, "", location.pathname + (location.hash || ""));
-    } catch {
-      /* storage unavailable (e.g. blocked): keep the token in the URL */
-    }
-    return fromUrl;
-  }
-  try {
-    return sessionStorage.getItem("agentgui-token") || "";
-  } catch {
-    return "";
-  }
-})();
-
-// fetch() wrapper that attaches the auth token header to every API call.
-export function api(path, opts = {}) {
-  const headers = Object.assign({}, opts.headers || {});
-  if (AUTH_TOKEN) headers["X-AgentGUI-Token"] = AUTH_TOKEN;
-  return fetch(path, Object.assign({}, opts, { headers }));
-}
+const access = browserAccess("agentgui-token", "X-AgentGUI-Token");
+export const api = access.api;
+let opening = 0;
 
 let ws = null;
 let everConnected = false;
@@ -93,6 +68,7 @@ function setStatus(state) {
 
 // Re-label the pill after a language change without touching the socket.
 export function refreshStatusLabel() {
+  showGrants(grantCount);
   statusText.textContent = t(STATUS_KEYS[statusState]);
 }
 
@@ -108,15 +84,24 @@ export function wsSend(obj) {
 
 // --- lifecycle ----------------------------------------------------------------
 
-export function connect() {
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  const params = new URLSearchParams();
+export async function connect() {
+  const attempt = ++opening;
+  reconnectTimer = null;
   const sessionId = hooks.getSession();
   if (!sessionId) { setStatus("offline"); return; }
-  if (sessionId) params.set("session", sessionId);
-  if (AUTH_TOKEN) params.set("token", AUTH_TOKEN);
-  const query = params.toString() ? `?${params.toString()}` : "";
-  const sock = new WebSocket(`${proto}://${location.host}/ws${query}`);
+  const current = () => attempt === opening && !suppressReconnect && sessionId === hooks.getSession();
+  let sock;
+  try {
+    sock = await access.socket(sessionId, current);
+  } catch {
+    if (current()) {
+      setStatus(everConnected ? "reconnecting" : "connecting");
+      if (!reconnectTimer) reconnectTimer = setTimeout(connect, 1500);
+    }
+    return;
+  }
+  if (!sock) return;
+  if (!current()) { sock.close(); return; }
   ws = sock;
   // Handlers ignore stale sockets: an abandoned CONNECTING socket may close
   // long after a newer one took over, and must not trigger a reconnect.
@@ -191,6 +176,7 @@ export function reconnectNow() {
 // Stop auto-reconnecting (the session is open in another tab); the next
 // reconnectNow() — e.g. picking another session — lifts it.
 export function suspendReconnect() {
+  opening++;
   suppressReconnect = true;
   setStatus("offline");
 }
@@ -200,25 +186,38 @@ export function suspendReconnect() {
 // Confirmations are queued: parallel tool calls can request several at once,
 // each with its own id, and we resolve them one modal at a time by id so an
 // approval is never misrouted to the wrong command.
+const grantButton = $("clear-grants");
+let grantCount = 0;
+export function showGrants(count = 0) {
+  grantCount = count;
+  grantButton.hidden = !count;
+  grantButton.textContent = t("approval.clear", { count });
+}
+grantButton.addEventListener("click", () => wsSend({type:"clear_command_grants"}));
+
 let confirmQueue = []; // [{command, id, pattern, runner}]
 
 export function showConfirm(request) {
+  if (!request.id || confirmQueue.some(item => item.id === request.id)) return;
   confirmQueue.push(request);
-  if (confirmQueue.length === 1) renderConfirm();
+  renderConfirm(confirmQueue.length === 1);
 }
 
-function renderConfirm() {
+function renderConfirm(resetFocus = true) {
   const item = confirmQueue[0];
   if (!item) { confirmEl.close(); return; }
-  $("confirm-title").textContent = item.title || t("approval.title");
+  const pending = confirmQueue.length > 1 ? " · " + confirmQueue.length + " " + t("approval.waiting") : "";
+  $("confirm-title").textContent = (item.title || t("approval.title")) + pending;
   confirmCmd.textContent = item.detail || "";
-  confirmRunner.textContent = item.diff || "";
+  confirmRunner.textContent = [item.boundary, item.diff].filter(Boolean).join("\n");
   confirmRunner.className = "approval-diff";
-  confirmRunner.hidden = !item.diff;
+  confirmRunner.hidden = !item.boundary && !item.diff;
   confirmAllowSession.hidden = !item.options?.includes("session");
-  confirmAllowSession.textContent = t("approval.allow_session");
+  confirmAllowSession.textContent = t(item.scope === "exact_command" ? "approval.command"
+    : item.scope === "exact_action" ? "approval.action"
+    : item.scope === "native" ? "approval.native" : "approval.allow_session");
   if (!confirmEl.open) confirmEl.showModal();
-  confirmDeny.focus();
+  if (resetFocus) confirmDeny.focus();
 }
 
 function answerConfirm(approved, scope = "once") {

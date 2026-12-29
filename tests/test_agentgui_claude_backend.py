@@ -17,13 +17,13 @@ FAKE = str(Path(__file__).parent.joinpath("agentgui_fakes/fake_claude").resolve(
 async def test_real_sdk_fake_cli_approval_images_resume_fork(
     tmp_path, monkeypatch, answer
 ):
-    log = tmp_path / "claude.jsonl"
-    monkeypatch.setenv("FAKE_CLAUDE_LOG", str(log))
+    log = tmp_path / "workspace" / "claude.jsonl"
+    monkeypatch.setenv("LINGCHAT_PRIVATE_MARKER", "must-not-reach-children")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     store = Store(tmp_path / "gui.db")
     rec = store.create(
-        ModelEntry("claude", "Claude", "claude", "sonnet"), str(workspace)
+        ModelEntry("claude", "Claude", "claude", "sonnet"), str(workspace), "edit"
     )
     approvals = []
 
@@ -109,6 +109,53 @@ async def test_claude_interrupt_drains_result(tmp_path):
         await task
         assert frames[-1]["type"] == "cancelled"
         assert any(f["type"] == "usage" for f in frames)
+    finally:
+        await backend.close()
+        store.close()
+
+
+async def test_permission_reuse_needs_the_same_edit_and_current_edit_mode(tmp_path):
+    from types import SimpleNamespace
+
+    from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
+
+    store = Store(tmp_path / "gui.db")
+    backend = ClaudeBackend(store, FAKE)
+    requests = []
+
+    async def approve(request):
+        requests.append(request)
+        return "session"
+
+    backend.approve = approve
+    backend.session = SimpleNamespace(autonomy="edit")
+    context = SimpleNamespace(tool_use_id="one", title=None)
+    backend._human_response = True
+    backend._foreground_tools.add("one")
+    backend.displayed_tools["one"] = asyncio.Event()
+    backend.displayed_tools["one"].set()
+    edit = {"file_path": "a.txt", "old_string": "old", "new_string": "new"}
+    try:
+        for content in ["new", "new", "different"]:
+            result = await backend.can_use_tool(
+                "Edit", dict(edit, new_string=content), context
+            )
+            assert isinstance(result, PermissionResultAllow)
+        assert len(requests) == 2
+        assert all(
+            r.scope == "exact_action" and "session" in r.options for r in requests
+        )
+        backend._human_response = False
+        assert isinstance(
+            await backend.can_use_tool("Edit", edit, context), PermissionResultDeny
+        )
+        assert requests[-1].options == ["once", "deny"]
+        backend._human_response = True
+        backend.session.autonomy = "ask"
+        assert isinstance(
+            await backend.can_use_tool("Edit", edit, context), PermissionResultDeny
+        )
+        assert len(requests) == 4 and requests[-1].options == ["once", "deny"]
     finally:
         await backend.close()
         store.close()

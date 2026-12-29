@@ -297,6 +297,7 @@ def test_agentgui_stop_drains_notices_before_finalize():
             return TurnCancelled()
 
         backend = LingCoreBackend(SimpleNamespace(), ProfileCache())
+        backend.session = SimpleNamespace(native_id=None)
         backend.agent = SimpleNamespace(
             cancel_turn=lambda: True,
             finalize_cancelled_turn=finalize,

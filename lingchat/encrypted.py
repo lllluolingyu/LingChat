@@ -10,13 +10,17 @@ from abc import ABC, abstractmethod
 from contextlib import AbstractAsyncContextManager
 from typing import Any
 
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from fastapi import FastAPI
+from lingcore.errors import ConfigError
 from noise.connection import Keypair, NoiseConnection
 from starlette.types import Message, Scope
 from websockets.asyncio.connection import Connection
 from websockets.exceptions import ConnectionClosed
 
+from lingchat import hybrid
 from lingchat.mobile import API
 
 _CHUNK = 60_000
@@ -27,7 +31,7 @@ _REQUEST = re.compile(
 
 
 class EncryptedMobile(ABC):
-    """An encrypted stream or standalone pairing request. Only accept credentials after Noise IK."""
+    """Pair over the hybrid channel. Honor v1 only for untouched legacy grants."""
 
     address: str
     label: str
@@ -43,7 +47,18 @@ class EncryptedMobile(ABC):
 
     def load_identity(self, db: sqlite3.Connection) -> None:
         pin = self._identity(db)
-        self.pinned_origin = self._pin_address(db, pin)
+        try:
+            self._signer, signing_pin = hybrid.load_signer(db)
+        except UnsupportedAlgorithm:
+            raise ConfigError(
+                "Mobile connections require ML-KEM and ML-DSA support. "
+                "Use the pinned cryptography wheel with OpenSSL 3.5 or newer."
+            ) from None
+        except (ValueError, TypeError):
+            raise ConfigError(
+                "Cannot load the mobile signing identity. Restore the private device database."
+            ) from None
+        self.pinned_origin = self._pin_address(db, f"{pin}.{signing_pin}")
 
     @abstractmethod
     def _pin_address(self, db: sqlite3.Connection, pin: str) -> str: ...
@@ -68,9 +83,9 @@ class EncryptedMobile(ABC):
         channel = _Channel(ws)
         try:
             async with asyncio.timeout(10):
-                await channel.handshake(self._key)
+                await channel.handshake(self._key, self._signer)
                 request = json.loads(await channel.read(65535))
-                scope, body = self._scope(request)
+                scope, body = self._scope(request, hybrid_channel=channel.hybrid)
             if request.get("mux") == 1:
                 from lingchat.mobile_stream import serve_stream
 
@@ -85,10 +100,13 @@ class EncryptedMobile(ABC):
             # Do not log frames, failed handshakes, or credentials.
             await ws.close(1008)
 
-    def _scope(self, request: dict[str, Any]) -> tuple[Scope, bytes]:
+    def _scope(
+        self, request: dict[str, Any], *, hybrid_channel: bool
+    ) -> tuple[Scope, bytes]:
         method, path, token = request["method"], request["path"], request["token"]
         if (
             method not in ("GET", "POST", "DELETE", "WS")
+            or (not hybrid_channel and path in ("/claim", "/exchange"))
             or not _REQUEST.fullmatch(path)
             or (method == "WS") != (path == "/ws")
             or not re.fullmatch("[A-Za-z0-9_-]{43}", token)
@@ -113,6 +131,7 @@ class EncryptedMobile(ABC):
                 (b"authorization", b"Bearer " + token.encode()),
             ],
             "lingchat.encrypted": self,
+            "lingchat.hybrid": hybrid_channel,
         }, body
 
 
@@ -122,19 +141,25 @@ class _Channel:
         self.noise = NoiseConnection.from_name(b"Noise_IK_25519_ChaChaPoly_BLAKE2b")
         self._lock = asyncio.Lock()
         self._connected = False
+        self.hybrid = False
 
-    async def handshake(self, key: bytes) -> None:
+    async def handshake(self, key: bytes, signer: MLDSA65PrivateKey) -> None:
         self.noise.set_as_responder()
         self.noise.set_keypair_from_private_bytes(Keypair.STATIC, key)
         self.noise.start_handshake()
         hello = await self.ws.recv()
-        if (
-            not isinstance(hello, bytes)
-            or len(hello) != 96
-            or self.noise.read_message(hello)
+        if not isinstance(hello, bytes) or len(hello) not in (
+            96,
+            96 + len(hybrid.PREFIX) + hybrid.PUBLIC_BYTES,
         ):
             raise ValueError
-        await self.ws.send(bytes(self.noise.write_message()))
+        payload = bytes(self.noise.read_message(hello))
+        if not payload:
+            # Pre-upgrade devices only. No pairing, no upgraded grants.
+            await self.ws.send(bytes(self.noise.write_message()))
+            return
+        self.noise = await hybrid.upgrade(self.ws, self.noise, signer, payload)
+        self.hybrid = True
 
     async def read(self, limit: int = _LIMIT) -> bytes:
         data = bytearray()

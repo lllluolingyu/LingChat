@@ -109,7 +109,9 @@ def test_opt_in_and_separate_trust_boundaries(tmp_path):
     with pytest.raises(ValueError):
         create_app(profile, mobile_origin=ORIGIN, require_auth=False)
     with client(tmp_path) as c:
-        assert c.get("/api/sessions", headers=OWNER).json()["devices_enabled"]
+        overview = c.get("/api/sessions", headers=OWNER).json()
+        assert overview["devices_enabled"]
+        assert overview["device_summary"] == {"count": 0, "next_expiry": None}
         assert c.post("/api/devices/invite?token=browser-only").status_code == 403
         assert c.get(ORIGIN + "/api/devices", headers=OWNER).status_code == 403
         assert c.get(API + "/me", headers=OWNER).status_code == 401
@@ -303,6 +305,7 @@ def test_mobile_attachment_and_reply_boundaries(tmp_path: Path) -> None:
             branch = c.post(
                 url, headers=phone, json={"through_seq": final["seq"]}
             ).json()
+            assert set(branch) == {"id", "title", "message_count"}
             assert branch["message_count"] == 4
             assert c.post(url, headers=phone).json()["message_count"] == 6
         with c.websocket_connect(WS + "?session=" + branch["id"], headers=phone) as ws:
@@ -349,6 +352,7 @@ def test_phone_commands_are_transient_and_stored_transcript_stays_intact(tmp_pat
             assert result["status"]["messages"] == 3
             assert send("continue")["text"] == "next"
             rows = c.get(API + "/sessions", headers=phone).json()["sessions"]
+            assert set(rows[0]) == {"id", "title", "message_count"}
             assert rows[0]["message_count"] == 6
 
 

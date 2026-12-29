@@ -54,10 +54,10 @@ async def live_models() -> tuple[list[ModelEntry], str | None]:
                 if not cursor:
                     break
             return entries, None
-    except Exception as exc:
+    except Exception:
         return (
             [],
-            f"Codex model discovery unavailable: {str(exc) or 'timed out'}. Catalog entries remain available.",
+            "Codex model discovery unavailable. Check CLI login. Catalog entries remain available.",
         )
     finally:
         await rpc.close()

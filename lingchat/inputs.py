@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from lingcore.message import UserInput
+from pydantic import ValidationError
 
 from lingchat.live import LiveChannel
 from lingchat.protocol import _validate_attachments
@@ -35,7 +36,12 @@ async def accept_user(
         )
     except ValueError as e:
         await channel.receipt(msg, accepted=False)
-        await channel.send({"type": "error", "message": f"attachment error: {e}"})
+        detail = (
+            "Check the file types and total attachment size."
+            if isinstance(e, ValidationError)
+            else str(e)
+        )
+        await channel.send({"type": "error", "message": f"attachment error: {detail}"})
         await channel.send({"type": "turn_end"})
         return
     if incoming is None:

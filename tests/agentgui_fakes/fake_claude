@@ -8,6 +8,7 @@ import time
 import uuid
 from pathlib import Path
 
+assert "LINGCHAT_PRIVATE_MARKER" not in os.environ
 # The SDK probes `claude -v` with a 2 s timeout; answer it instead of hanging.
 if "--version" in sys.argv or sys.argv[1:] == ["-v"]:
     print("2.1.281 (Claude Code)")
@@ -44,7 +45,7 @@ def monitor_reply():
 
 def watch():
     global background
-    gate = Path(os.environ["FAKE_CLAUDE_GATE"])
+    gate = Path("emit-monitor")
     while not gate.exists():
         time.sleep(.01)
     emit({"type": "system", "subtype": "task_progress", "task_id": "watch-1", "description": "Build changed", "usage": {"total_tokens": 0, "tool_uses": 0, "duration_ms": 1}, "uuid": "progress", "session_id": session})
@@ -83,14 +84,14 @@ for arg in sys.argv:
         session = arg.split("=", 1)[1]
     elif arg == "--resume" and "--fork-session" not in sys.argv:
         session = sys.argv[sys.argv.index(arg) + 1]
-if os.environ.get("FAKE_CLAUDE_LOG"):
-    with open(os.environ["FAKE_CLAUDE_LOG"], "a") as out:
+if "stream-json" in sys.argv:
+    with open("claude.jsonl", "a") as out:
         out.write(json.dumps({"argv": sys.argv, "pid": os.getpid(), "pgid": os.getpgrp()}) + "\n")
 
 for line in sys.stdin:
     message = json.loads(line)
-    if os.environ.get("FAKE_CLAUDE_LOG"):
-        with open(os.environ["FAKE_CLAUDE_LOG"], "a") as out:
+    if "stream-json" in sys.argv:
+        with open("claude.jsonl", "a") as out:
             out.write(json.dumps(message) + "\n")
     kind = message.get("type")
     if kind == "control_request":
@@ -104,7 +105,7 @@ for line in sys.stdin:
         if "injection race" in text:
             emit({"type": "user", "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": [{"type": "text", "text": "An event arrived before the human response"}]}})
             monitor_reply()
-            while not Path(os.environ["FAKE_CLAUDE_GATE"]).exists():
+            while not Path("emit-monitor").exists():
                 time.sleep(.01)
         if "--replay-user-messages" in sys.argv:
             emit(message)

@@ -34,14 +34,13 @@ from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 from fastapi import (
     Depends,
     FastAPI,
-    Header,
     HTTPException,
     Query,
+    Request,
     WebSocket,
     WebSocketDisconnect,
 )
@@ -54,6 +53,7 @@ from lingcore.sessions import is_session_id, new_session_id, open_store
 from pydantic import BaseModel, Field, StrictInt
 
 from lingchat._web import install_browser_assets
+from lingchat.browser_access import BrowserAccess
 from lingchat.devices import Devices
 from lingchat.health import Health
 from lingchat.home import InboxAction, inbox
@@ -121,8 +121,8 @@ def create_app(
     Authentication boundary (the agent can run shell — treat the port as
     remote code execution): when ``require_auth`` is true (the default) every
     desktop ``/ws`` and ``/api`` request must present a high-entropy per-launch token
-    (``auth_token`` or an auto-generated one, exposed as ``app.state.auth_token``
-    and printed by the CLI) via the ``token`` query param or ``X-LingChat-Token``
+    (``auth_token`` or an auto-generated one, exposed as ``app.state.auth_token``)
+    via a one-time upgrade ticket or the ``X-LingChat-Token``
     header, and a WebSocket carrying an ``Origin`` header must match the server's
     own origin (blocking cross-site WebSocket hijacking from a malicious page).
     Device management additionally requires a local header-authenticated
@@ -146,32 +146,6 @@ def create_app(
     token: str | None = None
     if require_auth:
         token = auth_token or secrets.token_urlsafe(32)
-
-    def _token_ok(provided: str | None) -> bool:
-        if not require_auth:
-            return True
-        return bool(provided) and secrets.compare_digest(provided or "", token or "")
-
-    def _origin_ok(origin: str | None, host_header: str | None, scheme: str) -> bool:
-        """Accept a WebSocket handshake's Origin.
-
-        No Origin (a non-browser client) is allowed — the token still gates it.
-        A browser always sends Origin; it must match the server's own origin —
-        scheme AND authority (or an explicit ``allowed_origins`` entry) — so a
-        page on another origin cannot open the socket even from loopback.
-        Comparing the netloc alone is not enough: ``https://host`` and
-        ``http://host`` are different origins, and a cross-scheme page must be
-        refused like any other foreign one. ``scheme`` is the page scheme the
-        connection implies ("https" for a wss/https request, else "http").
-        """
-        if origin is None:
-            return True
-        if allowed_origins is not None:
-            return origin in allowed_origins
-        if not host_header:
-            return False
-        parsed = urlsplit(origin)
-        return parsed.scheme == scheme and parsed.netloc == host_header
 
     devices = None
     if sum(x is not None for x in (mobile_origin, mobile_wifi, mobile_relay)) > 1:
@@ -245,12 +219,8 @@ def create_app(
     if browser_link is not None and token is not None:
         browser_link.install(app)
 
-    async def _require_token(
-        x_lingchat_token: str | None = Header(default=None),
-        token_q: str | None = Query(default=None, alias="token"),
-    ) -> None:
-        if not _token_ok(x_lingchat_token or token_q):
-            raise HTTPException(status_code=401, detail="invalid or missing token")
+    access = BrowserAccess(app, "x-lingchat-token", token, allowed_origins)
+    _require_token = access.require_header
 
     from lingchat.superagent import install_panel
 
@@ -277,23 +247,17 @@ def create_app(
 
     @app.websocket("/ws")
     async def ws_endpoint(
-        ws: WebSocket, session: str | None = None, token: str | None = None
+        ws: WebSocket, session: str | None = None
     ) -> None:  # pragma: no cover - exercised via TestClient
-        # Authenticate BEFORE accepting: reject a bad origin or missing token at
-        # the handshake so an unauthorized page never opens the socket.
-        page_scheme = "https" if ws.url.scheme in ("wss", "https") else "http"
-        if not _origin_ok(
-            ws.headers.get("origin"), ws.headers.get("host"), page_scheme
-        ):
-            await ws.close(code=4403)
-            return
-        if not _token_ok(token or ws.headers.get("x-lingchat-token")):
-            await ws.close(code=4401)
+        if not await access.authorize(ws, session):
             return
         await serve(ws, session)
 
     async def serve(ws: WebSocket, session: str | None) -> None:
-        await ws.accept()
+        if protocol := getattr(ws.state, "browser_protocol", None):
+            await ws.accept(subprotocol=protocol)
+        else:
+            await ws.accept()
         if shutting_down or (health and health.paused()):
             await ws.close(code=1012)
             return
@@ -356,14 +320,18 @@ def create_app(
                 attached.pop(sid, None)
 
     @app.get("/api/sessions", dependencies=[Depends(_require_token)])
-    async def desktop_sessions() -> dict[str, Any]:
+    async def desktop_sessions(request: Request) -> dict[str, Any]:
         # Keep management reachable even if the conversation is locked or
         # the selected model can't start.
         data = await list_sessions()
         if health is not None and require_auth:
             data["home_enabled"] = True
         if devices is not None:
+            from lingchat.mobile import local_owner
+
             data["devices_enabled"] = True
+            if local_owner(request):
+                data["device_summary"] = await asyncio.to_thread(devices.summary)
         return data
 
     async def list_sessions() -> dict[str, Any]:
@@ -502,7 +470,9 @@ def create_app(
             finally:
                 attached.pop(session_id, None)
         try:
-            deleted = store.delete(session_id)
+            deleted = await asyncio.to_thread(
+                store.delete, session_id, workspace=profile.workspace_path(base_dir)
+            )
         except SessionBusyError:
             raise HTTPException(409, "session is active on another end") from None
         if not deleted:

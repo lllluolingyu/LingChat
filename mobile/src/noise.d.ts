@@ -1,8 +1,10 @@
 declare module 'noise-handshake' {
   export default class Noise {
     constructor(pattern: 'IK', initiator: true);
-    initialise(prologue: Uint8Array, remote: Uint8Array): void;
-    send(): Uint8Array;
+    constructor(pattern: 'NNpsk0', initiator: false, pair: undefined, opts: { psk: Uint8Array });
+    initialise(prologue: Uint8Array, remote?: Uint8Array): void;
+    send(payload?: Uint8Array): Uint8Array;
+    hash: Uint8Array;
     recv(message: Uint8Array): Uint8Array;
     complete: boolean;
     rx: Uint8Array;

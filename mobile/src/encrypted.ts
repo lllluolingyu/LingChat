@@ -1,5 +1,5 @@
-import Noise from 'noise-handshake';
-import Cipher from 'noise-handshake/cipher.js';
+import { handshake } from './hybrid.ts';
+import type Cipher from 'noise-handshake/cipher.js';
 import { api, channelTarget, validLink, type Link } from './protocol.ts';
 import { linkTimings } from './timings.ts';
 
@@ -30,9 +30,7 @@ export function encryptedSocket(link: Link, request: Request): ChatSocket {
 export function openChannel(link: Link, ready: (channel: ChatSocket) => void): ChatSocket {
   const target = channelTarget(link.origin);
   if (!target || !validLink(link)) throw new Error('Invalid connection.');
-  const pin = Uint8Array.from(target.pin.match(/../g)!, (h) => parseInt(h, 16));
-  const noise = new Noise('IK', true);
-  noise.initialise(new Uint8Array(), pin);
+  let pending: ReturnType<typeof handshake> | undefined = handshake(link);
   let rx: Cipher | undefined;
   let tx: Cipher | undefined;
   let chunks: Uint8Array[] = [];
@@ -49,6 +47,8 @@ export function openChannel(link: Link, ready: (channel: ChatSocket) => void): C
   let stopped = false;
   const close = () => {
     stopped = true;
+    pending?.clear();
+    pending = undefined;
     ws.close();
   };
   const channel: ChatSocket = {
@@ -83,7 +83,7 @@ export function openChannel(link: Link, ready: (channel: ChatSocket) => void): C
       opened = performance.now();
       timings?.record('Socket open', started);
       if ('route' in target) ws.send('join ' + target.route);
-      ws.send(noise.send());
+      ws.send(pending!.hello());
     } catch {
       close();
     }
@@ -91,6 +91,8 @@ export function openChannel(link: Link, ready: (channel: ChatSocket) => void): C
   ws.onerror = (event) => channel.onerror?.call(ws, event);
   ws.onclose = (event) => {
     stopped = true;
+    pending?.clear();
+    pending = undefined;
     // Transport close codes are unauthenticated. Chat checks /me before
     // dropping a saved link.
     channel.onclose?.call(ws, { ...event, code: 1006 });
@@ -102,9 +104,12 @@ export function openChannel(link: Link, ready: (channel: ChatSocket) => void): C
         throw new Error();
       const data = new Uint8Array(event.data);
       if (!rx) {
-        if (data.length !== 48 || noise.recv(data).length || !noise.complete) throw new Error();
-        rx = new Cipher(noise.rx);
-        tx = new Cipher(noise.tx);
+        const keys = pending!.receive(data);
+        if (!keys) return;
+        pending = undefined;
+        ws.send(keys.reply);
+        rx = keys.rx;
+        tx = keys.tx;
         timings?.record('Handshake', opened);
         ready(channel);
         return;

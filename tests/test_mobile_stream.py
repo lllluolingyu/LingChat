@@ -292,3 +292,87 @@ async def test_relay_preconnect_consumed_once_and_idle_socket_released(
         await asyncio.gather(worker, return_exceptions=True)
     standby.transport.abort.assert_called_once()
     assert relay._standby is None
+
+
+async def test_live_and_replay_project_for_phones_only() -> None:
+    from types import SimpleNamespace
+
+    from lingchat.live import LiveChannel
+
+    class Viewer:
+        def __init__(self, mobile: bool):
+            self.state = SimpleNamespace(mobile=mobile)
+            self.scope: dict[str, Any] = {}
+            self.frames: list[dict[str, Any]] = []
+
+        async def send_json(self, frame: dict[str, Any]) -> None:
+            self.frames.append(frame)
+
+    phone = Viewer(True)
+    desktop = Viewer(False)
+    live = LiveChannel(phone)
+    history = {
+        "messages": [
+            {
+                "role": "user",
+                "text": "show",
+                "attachments": [
+                    {"name": "file", "size": 3, "kind": "image", "data": "PRIVATE"}
+                ],
+            },
+            {"role": "tool", "text": "PRIVATE"},
+        ]
+    }
+    live.begin(history)
+    call = {
+        "type": "tool_call",
+        "id": "a",
+        "name": "calendar_add",
+        "arguments": {"title": "PRIVATE"},
+    }
+    result = {
+        "type": "tool_result",
+        "id": "a",
+        "name": "calendar_add",
+        "ok": False,
+        "content": "PRIVATE",
+        "attachments": [{"data": "PRIVATE"}],
+    }
+    approval = {
+        "type": "confirm",
+        "id": "b",
+        "kind": "shell",
+        "runner": "sandbox",
+        "command": "git status",
+        "allowlist_pattern": "PRIVATE",
+    }
+    for frame in (
+        call,
+        {"type": "tool_progress", "id": "a", "payload": "PRIVATE"},
+        result,
+    ):
+        await live.send(frame, replay=True)
+    await live.send(approval)
+    await live.send({"type": "monitor", "history": history, "text": "PRIVATE"})
+    assert phone.frames[:2] == [
+        {"type": "tool_call", "id": "a", "name": "calendar_add"},
+        {"type": "tool_result", "id": "a", "name": "calendar_add", "ok": False},
+    ]
+    assert phone.frames[2] == {
+        k: v for k, v in approval.items() if k != "allowlist_pattern"
+    }
+    assert phone.frames[3]["type"] == "monitor"
+    for viewer in (phone, desktop):
+        await live.attach(
+            viewer,
+            lambda: {"type": "hello", "session": "s", "workspace": "PRIVATE"},
+            lambda: history,
+            lambda: [approval],
+        )
+    assert phone.frames[-1]["replay"] == phone.frames[:2]
+    assert phone.frames[-1]["approvals"] == [phone.frames[2]]
+    assert "PRIVATE" not in json.dumps(phone.frames)
+    full = desktop.frames[0]
+    assert full["replay"][0] == call and full["replay"][2] == result
+    assert full["replay"][1]["payload"] == "PRIVATE"
+    assert full["history"] == history and full["approvals"] == [approval]

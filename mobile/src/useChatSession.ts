@@ -174,9 +174,6 @@ export function useChatSession(
         } catch {
           return;
         }
-        if (f.type === 'upload_accepted' && pendingUpload.current) {
-          f = { type: 'delivery', state: 'sent', client_id: pendingUpload.current };
-        }
         if (f.type === 'delivery' && (f.state === 'sent' || f.state === 'failed')) {
           settle(cache.settle(current.current, f.client_id), f.state === 'sent');
         }

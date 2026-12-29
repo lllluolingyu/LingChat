@@ -21,6 +21,8 @@ export const LANG_NAMES = { zh: "中文", en: "English" };
 
 // key: { en, zh }. Interpolation is `{name}`; see t().
 const STRINGS = {
+  "approval.clear": { en: "Clear session approvals ({count})", zh: "清除会话授权（{count}）" },
+  "approval.waiting": { en: "pending", zh: "项待确认" },
   "delivery.sending": { en: "Sending", zh: "发送中" },
   "delivery.sent": { en: "Sent", zh: "已发送" },
   "delivery.unconfirmed": { en: "Unconfirmed", zh: "送达未确认" },
@@ -113,6 +115,9 @@ const STRINGS = {
   },
   "approval.deny": { en: "Deny", zh: "拒绝" },
   "approval.allow_once": { en: "Allow once", zh: "仅此一次" },
+  "approval.command": { en: "Allow this exact command this session", zh: "本次会话允许此条完全相同的命令" },
+  "approval.action": { en: "Allow this exact action this session", zh: "本次会话允许此项完全相同的操作" },
+  "approval.native": { en: "Allow for this CLI session", zh: "允许本次命令行会话" },
   "approval.allow_session": { en: "Allow for session", zh: "本次会话均允许" },
 
   // --- new-chat dialog ------------------------------------------------------
@@ -151,8 +156,10 @@ const STRINGS = {
   "sessions.agent": { en: "agent", zh: "智能体" },
   "sessions.rename": { en: "Rename", zh: "重命名" },
   "sessions.name": { en: "Session name", zh: "对话名称" },
+  "sessions.temporary": { en: "GUI history is temporary. Backend and workspace files have separate lifetimes.", zh: "本地界面记录仅在本次服务运行期间保留。工作区和后端记录单独保存。" },
   "sessions.delete": { en: "Delete", zh: "删除" },
-  "sessions.delete_confirm": { en: "Delete this chat?", zh: "删除这个对话？" },
+  "sessions.delete_owned": { en: "Delete this LingCore chat and unused managed uploads? Other files stay.", zh: "删除此 LingCore 对话和不再使用的托管附件？其他文件保留。" },
+  "sessions.delete_confirm": { en: "Remove from AgentGUI? Original history and files stay.", zh: "从 AgentGUI 移除？原始记录和文件保留。" },
   "sessions.delete_again": { en: "Click again to confirm", zh: "再点一次确认" },
   "sessions.delete_open": {
     en: "Close this chat first — it is the open session (use New chat).",

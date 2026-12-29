@@ -15,9 +15,8 @@ from tests.test_agentgui_claude_backend import FAKE
 @pytest.fixture
 def monitor_app(tmp_path, monkeypatch):
     gate = tmp_path / "emit-monitor"
-    log = tmp_path / "cli.jsonl"
-    monkeypatch.setenv("FAKE_CLAUDE_GATE", str(gate))
-    monkeypatch.setenv("FAKE_CLAUDE_LOG", str(log))
+    log = tmp_path / "claude.jsonl"
+    monkeypatch.setenv("LINGCHAT_PRIVATE_MARKER", "must-not-reach-children")
     entry = ModelEntry("claude", "Claude", "claude")
     app = create_app(
         catalog=Catalog([entry]),
@@ -25,7 +24,7 @@ def monitor_app(tmp_path, monkeypatch):
         auth_token="secret",
         backend_factory=lambda rec, store, cache: ClaudeBackend(store, FAKE),
     )
-    sid = app.state.store.create(entry, str(tmp_path)).id
+    sid = app.state.store.create(entry, str(tmp_path), "edit").id
     return app, sid, gate, log
 
 
@@ -68,6 +67,7 @@ async def test_native_monitor_detached_approval_replay_and_next_user(monitor_app
             hello = await ws.recv()
             assert hello["running"]
             assert len(hello["approvals"]) == 1
+            assert hello["approvals"][0]["options"] == ["once", "deny"]
             assert any(f.get("name") == "Bash" for f in hello["replay"])
             await ws.send(
                 {

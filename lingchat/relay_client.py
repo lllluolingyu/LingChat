@@ -34,7 +34,7 @@ class _DirectConnect(connect):
 
 
 class RelayClient(EncryptedMobile):
-    invite_type = "lingchat-pair-relay-v1"
+    invite_type = "lingchat-pair-relay-v2"
 
     def __init__(self, origin: str, key_file: Path, workspace: Path):
         super().__init__()

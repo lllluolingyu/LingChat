@@ -14,6 +14,7 @@ from lingcore.model_readiness import (
     ModelReadiness,
     ModelStart,
     ModelUnavailable,
+    display_model,
 )
 
 
@@ -24,6 +25,7 @@ def _options(results: Iterable[ModelReadiness]) -> list[dict[str, Any]]:
             "name": item.name,
             "backend": item.backend,
             "status": item.status,
+            **({"provider": item.provider} if item.provider else {}),
             **({"model": item.model} if item.model else {}),
         }
         for item in results
@@ -70,6 +72,8 @@ async def choose_start(
         "has_history": history,
         "requires_consent": consent,
     }
+    if isinstance(error, ModelUnavailable) and error.destination_reason:
+        frame["destination_reason"] = error.destination_reason
     if mobile:
         frame["profile_id"] = getattr(ws.state, "mobile_profile_id", None)
     else:
@@ -116,7 +120,7 @@ async def picker(agent: Agent | None) -> dict[str, Any] | None:
     return {
         "names": list(agent.available_models()),
         "name": current.name,
-        "model": current.model,
+        "model": display_model(current.model) or current.name,
         "backend": current.backend,
         "efforts": list(current.efforts),
         "effort": current.effort,

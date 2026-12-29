@@ -31,7 +31,7 @@ const menuBtn = $("menu-btn");
 const sidebarClose = $("sidebar-close");
 const backdrop = $("backdrop");
 
-let sessionId = location.hash.startsWith("#token=") ? null : location.hash.slice(1) || null;
+let sessionId = /^#(?:token|entry)=/.test(location.hash) ? null : location.hash.slice(1) || null;
 let pendingForkEdit = null; // {session, seq, text}; consumed after fork reconnect
 
 // Monotonic guard for async thread loads: each loadThread() invalidates every
@@ -203,7 +203,7 @@ function sessionItem(s) {
     e.stopPropagation();
     if (!item.classList.contains("confirm-delete")) {
       item.classList.add("confirm-delete");
-      title.textContent = "Delete this chat?";
+      title.textContent = "Delete this chat and unused managed uploads? Other files stay.";
       del.title = "Click again to confirm";
       del.setAttribute("aria-label", del.title);
       setTimeout(() => {
@@ -213,7 +213,7 @@ function sessionItem(s) {
           del.title = "Delete";
           del.setAttribute("aria-label", del.title);
         }
-      }, 3200);
+      }, 6500);
       return;
     }
     deleteSession(s.id);

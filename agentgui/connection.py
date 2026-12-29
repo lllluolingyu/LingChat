@@ -27,7 +27,8 @@ from lingchat.live import LiveChannel, pump_background
 from lingchat.model_selection import choose_start, picker, select_model
 from lingchat.steering import Instruction
 
-from .attachments import display_turns, validate_attachments
+from .attachments import InvalidInput, display_turns, user_row, validate_attachments
+from .backends._errors import public_error
 from .backends.base import AgentBackend, NativeEventBackend, UserTurn
 from .backends.lingcore_backend import LingCoreBackend, event_frame
 from .protocol import (
@@ -247,7 +248,7 @@ class ChatConnection:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            await self.send(frame("error", message=str(exc)), transcript=True)
+            await self.send(frame("error", message=public_error(exc)), transcript=True)
         finally:
             if self.native_responding or self.native_waiting:
                 self.native_waiting = False
@@ -264,12 +265,18 @@ class ChatConnection:
             and callable(getattr(self.backend.agent, "request_steer", None)),
             session=self.session.id,
             backend=self.session.backend,
+            command_grants=len(getattr(self.backend, "grants", ())),
             model=self.session.model_label,
             picker=models,
             native_model=self.session.native_model,
             workspace=self.session.workspace,
             autonomy=self.session.autonomy,
             title=self.session.title,
+            temporary=self.store.temporary
+            or (
+                isinstance(self.backend, LingCoreBackend)
+                and self.backend.native is None
+            ),
             capabilities=self.backend.capabilities.to_wire(),
             home_inbox=home_inbox,
             commands=getattr(self.backend, "commands_metadata", lambda: [])(),
@@ -300,6 +307,8 @@ class ChatConnection:
         if timing:
             await self.send(timing)
         if not handoff:
+            if grants := getattr(self.backend, "grants", None):
+                await self.send(frame("command_grants", count=len(grants)))
             await self.send(frame("turn_end"))
         self.seq = None
         self.transient = []
@@ -338,7 +347,9 @@ class ChatConnection:
                 message = str(exc) if isinstance(exc, EditRejected) else "Edit failed."
                 await self.send(frame("edit_rejected", message=message))
             else:
-                await self.send(frame("error", message=str(exc)), transcript=True)
+                await self.send(
+                    frame("error", message=public_error(exc)), transcript=True
+                )
         finally:
             self._live_edit = None
             if (
@@ -434,10 +445,17 @@ class ChatConnection:
                 idle=self.idle,
             )
             return
+        if (
+            kind == "clear_command_grants"
+            and (grants := getattr(self.backend, "grants", None)) is not None
+        ):
+            grants.clear()
+            await self.send(frame("command_grants", count=0))
+            return
         if kind == "approval_response":
             ident = msg.get("id")
             pending = self.pending.get(ident) if isinstance(ident, str) else None
-            if pending and not pending.done():
+            if pending and ident in self.requests and not pending.done():
                 pending.set_result(decision(msg.get("decision")))
             return
         if kind == "stop":
@@ -470,7 +488,7 @@ class ChatConnection:
         try:
             text = msg.get("text", "")
             if not isinstance(text, str):
-                raise ValueError("text must be a string")
+                raise InvalidInput("text must be a string")
             control = (
                 None
                 if background
@@ -478,17 +496,17 @@ class ChatConnection:
             )
             if kind == "edit":
                 if control:
-                    raise ValueError("Send session commands as a new message.")
+                    raise InvalidInput("Send session commands as a new message.")
                 seq = msg.get("seq")
                 if not self.backend.capabilities.edit_regenerate:
-                    raise ValueError("this backend does not support edit/regenerate")
+                    raise InvalidInput("this backend does not support edit/regenerate")
                 if type(seq) is not int or seq < 0:
-                    raise ValueError("invalid message sequence")
+                    raise InvalidInput("invalid message sequence")
                 history = display_turns(
                     [t for t in self.store.turns(self.session.id) if t["seq"] <= seq]
                 )
                 if not history or history[-1]["seq"] != seq:
-                    raise ValueError("invalid message sequence")
+                    raise InvalidInput("invalid message sequence")
                 user = next(
                     (f for f in history[-1]["frames"] if f["type"] == "user"), None
                 )
@@ -497,7 +515,9 @@ class ChatConnection:
                     or user.get("name")
                     or (not text.strip() and not user.get("attachments"))
                 ):
-                    raise ValueError("select a nonempty, ordinary user message to edit")
+                    raise InvalidInput(
+                        "select a nonempty, ordinary user message to edit"
+                    )
                 # Live replay owns the edited row until the native backend
                 # refreshes the display cache. Never append to the old row.
                 history[-1]["frames"] = [{**user, "text": text}]
@@ -513,7 +533,7 @@ class ChatConnection:
             else:
                 attachments = validate_attachments(msg.get("attachments"))
                 if not text.strip() and not attachments:
-                    raise ValueError("a message cannot be empty")
+                    raise InvalidInput("a message cannot be empty")
                 for attachment in attachments:
                     allowed = (
                         self.backend.capabilities.images
@@ -521,7 +541,7 @@ class ChatConnection:
                         else self.backend.capabilities.files
                     )
                     if not allowed:
-                        raise ValueError(
+                        raise InvalidInput(
                             f"{self.session.backend} does not support {attachment.kind} attachments"
                         )
                 if self.native:
@@ -533,42 +553,41 @@ class ChatConnection:
                     except (ValueError, TypeError):
                         raise
                     except Exception as exc:
-                        raise ValueError("Native backend submission failed") from exc
+                        raise InvalidInput("Native backend submission failed") from exc
                     finally:
                         self.native_ready.set()
                 seq = self.store.next_seq(self.session.id)
-                self.store.put_turn(
-                    self.session.id,
+                row = user_row(
                     seq,
-                    "user",
-                    [
-                        {
-                            "type": "user",
-                            "text": text,
-                            "name": "monitor" if background else None,
-                            "attachments": [
-                                a.model_dump(exclude={"fallback_text"})
-                                for a in attachments
-                            ],
-                        }
-                    ],
+                    text,
+                    attachments,
+                    background,
+                    pending=isinstance(self.backend, LingCoreBackend),
                 )
-                if self.native:
-                    self.native_waiting = True
-                    self.channel.begin(self.history())
-                    if self.session.title == "New chat":
+                if isinstance(self.backend, LingCoreBackend):
+                    # Only the live channel owns pending input. The accepted
+                    # user row and title are derived from LingCore after admission.
+                    self.seq = None
+                    history = display_turns(self.store.turns(self.session.id))
+                    history.append(row)
+                else:
+                    self.store.put_turn(self.session.id, seq, "user", row["frames"])
+                    if self.native:
+                        self.native_waiting = True
+                        self.channel.begin(self.history())
+                        if self.session.title == "New chat":
+                            self.session.title = (text.strip() or "Attachments")[:80]
+                            self.store.save(self.session)
+                        await self.channel.receipt(msg, accepted=True)
+                        return
+                    # Separate assistant row keeps replay and message sequence semantics clear.
+                    self.seq = seq + 1
+                    self.store.put_turn(self.session.id, self.seq, "assistant", [])
+                    if self.session.title == "New chat" and not background:
                         self.session.title = (text.strip() or "Attachments")[:80]
                         self.store.save(self.session)
-                    await self.channel.receipt(msg, accepted=True)
-                    return
-                # Separate assistant row keeps replay and message sequence semantics clear.
-                self.seq = seq + 1
-                self.store.put_turn(self.session.id, self.seq, "assistant", [])
-                if self.session.title == "New chat" and not background:
-                    self.session.title = (text.strip() or "Attachments")[:80]
-                    self.store.save(self.session)
+                    history = display_turns(self.store.turns(self.session.id)[:-1])
                 stream = self.backend.run_turn(UserTurn(text, attachments, background))
-                history = display_turns(self.store.turns(self.session.id)[:-1])
             if kind != "edit":
                 self.channel.begin({"turns": history}, command=control)
             self.terminal = False
@@ -592,7 +611,12 @@ class ChatConnection:
                 raise
             await self.channel.receipt(msg, accepted=False)
             await self.send(
-                frame("edit_rejected" if kind == "edit" else "error", message=str(exc))
+                frame(
+                    "edit_rejected" if kind == "edit" else "error",
+                    message=str(exc)
+                    if isinstance(exc, InvalidInput)
+                    else public_error(exc),
+                )
             )
             if kind == "user":
                 await self.send(frame("turn_end"))

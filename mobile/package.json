@@ -13,6 +13,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@noble/hashes": "2.5.1",
+    "@noble/post-quantum": "0.8.1",
     "entities": "^4.5.0",
     "expo": "~58.1.4",
     "expo-camera": "~58.0.15",

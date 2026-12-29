@@ -158,7 +158,12 @@ def main(argv: list[str] | None = None) -> int:
             )
             _announce(app, args)
             uvicorn.run(
-                app, host=args.host, port=args.port, ws_max_size=64 * 1024 * 1024
+                app,
+                host=args.host,
+                port=args.port,
+                ws_max_size=64 * 1024 * 1024,
+                access_log=False,
+                log_level="warning",
             )
     except LingCoreError as exc:
         print(f"error: failed to start LingChat: {exc}", file=sys.stderr)
@@ -167,7 +172,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _announce(app: FastAPI, args: argparse.Namespace) -> None:
-    token = app.state.auth_token
     profile = app.state.profile
     if "run_shell" not in profile.tools:
         print("Shell execution: disabled (run_shell is not enabled).")
@@ -181,8 +185,6 @@ def _announce(app: FastAPI, args: argparse.Namespace) -> None:
             "commands — this is remote code execution. A shell sandbox does not "
             "replace TLS, authentication, and network access controls.",
         )
-    # Print the URL carrying the per-launch auth token: the browser authenticates
-    # with it, and requests without it (or from another origin) are refused.
     # RFC 3986 requires brackets around an IPv6 literal in a URL. Uvicorn takes
     # the raw ``::1`` host, but the browser-facing form is ``[::1]``.
     url_host = (
@@ -191,8 +193,7 @@ def _announce(app: FastAPI, args: argparse.Namespace) -> None:
         else args.host
     )
     url = f"http://{url_host}:{args.port}/"
-    if token:
-        url = f"{url}?token={token}"
+    url += app.state.browser_access.launch_fragment()
     print(f"LingChat: open {url}")
     if args.mobile_origin or args.mobile_relay or args.mobile_wifi:
         print(
@@ -211,7 +212,11 @@ def _announce(app: FastAPI, args: argparse.Namespace) -> None:
         print(
             "  Encrypted private network. Open Devices → Pair a phone on this computer."
         )
-    print("  (the token authenticates the browser — keep this URL private)")
+    print(
+        "  Keep the launch link private."
+        if sys.stdout.isatty()
+        else "  This private link works once within five minutes."
+    )
 
 
 if __name__ == "__main__":

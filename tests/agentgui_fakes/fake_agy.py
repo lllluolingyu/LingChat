@@ -7,7 +7,8 @@ import sys
 from pathlib import Path
 
 assert sys.argv[1:] == ["acp", "--sandbox"]
-log = Path(os.environ["FAKE_AGY_LOG"])
+assert "LINGCHAT_PRIVATE_MARKER" not in os.environ
+log = Path("agy.jsonl")
 sid = "native-agy"
 settings = {"mode": "default", "model": "test"}
 call = {
@@ -71,7 +72,13 @@ for line in sys.stdin:
         if text == "exit":
             sys.exit(1)
         if text == "fail":
-            send(id=ident, error={"code": -32000, "message": "Authentication required"})
+            send(
+                id=ident,
+                error={
+                    "code": -32000,
+                    "message": "Authentication required https://private.invalid/?token=PRIVATE",
+                },
+            )
             continue
         update("agent_thought_chunk", content={"type": "text", "text": "thinking"})
         update("tool_call", **call)

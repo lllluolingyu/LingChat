@@ -296,3 +296,78 @@ async def test_steering_during_input_checks_respects_both_admissions(
             assert any(f["type"] == "steer_started" for f in frames)
         await wait_until(lambda: not runtime.busy)
         assert not agent.turn_pending_finalization
+
+
+def test_phone_steer_cannot_reuse_desktop_grant_after_reattach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from tests.test_auth import _write_profile
+    from tests.test_mobile import OWNER
+
+    started, finish = threading.Event(), threading.Event()
+    original = Tool.run
+
+    async def gated(self: Tool, args: Any, ctx: Any) -> Any:
+        if getattr(args, "command", None) == "wait here":
+            started.set()
+            assert await asyncio.to_thread(finish.wait, 5)
+            return "finished"
+        return await original(self, args, ctx)
+
+    monkeypatch.setattr(Tool, "run", gated)
+
+    def shell(cid: str, cmd: str) -> dict[str, Any]:
+        return {
+            "tool_calls": [
+                ToolCall(id=cid, name="run_shell", arguments={"command": cmd})
+            ]
+        }
+
+    turns = [
+        shell("first", "echo approved"),
+        {"text": "ready"},
+        shell("wait", "wait here"),
+        shell("queued", "echo approved"),
+        {"text": "done"},
+    ]
+    with client(tmp_path, _write_profile(tmp_path, ["run_shell"]), turns=turns) as c:
+        _, phone = pair(c)
+        with c.websocket_connect("/ws", headers=OWNER) as ws:
+            sid = ws.receive_json()["session"]
+            ws.send_json({"type": "user", "text": "run"})
+            ask = _drain_until(ws, "confirm")[-1]
+            ws.send_json(
+                {
+                    "type": "confirm_response",
+                    "id": ask["id"],
+                    "approved": True,
+                    "scope": "session",
+                }
+            )
+            _drain_until(ws, "turn_end")
+        query = "?session=" + sid
+        with c.websocket_connect(WS + query, headers=phone) as ws:
+            ws.receive_json()
+            ws.send_json(FIRST)
+            assert started.wait(3)
+            ws.send_json(STEER)
+            _drain_until(ws, "steer_queued")
+        with c.websocket_connect("/ws" + query, headers=OWNER) as ws:
+            hello = ws.receive_json()
+            assert hello["queued_steer"]["client_id"] == "direction"
+            assert hello["command_grants"] == 1
+            finish.set()
+            while True:
+                frame = ws.receive_json()
+                assert frame["type"] not in {"turn_end", "error"}
+                if frame["type"] == "confirm":
+                    break
+            assert (
+                frame["command"] == "echo approved" and "allowlist_pattern" not in frame
+            )
+            ws.send_json(
+                {"type": "confirm_response", "id": frame["id"], "approved": False}
+            )
+            _drain_until(ws, "turn_end")

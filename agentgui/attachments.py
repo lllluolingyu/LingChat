@@ -7,6 +7,7 @@ import copy
 from typing import Any
 from urllib.parse import quote
 
+from lingcore.errors import ToolError
 from lingcore.media import attachment_from_wire
 from lingcore.media_types import (
     MAX_ATTACHMENTS,
@@ -38,21 +39,29 @@ def attachment_payloads(
     return payloads
 
 
+class InvalidInput(ValueError):
+    """Reviewed user-facing validation only."""
+
+
 def validate_attachments(raw: object) -> list[Attachment]:
     if raw is None:
         return []
     if not isinstance(raw, list):
-        raise ValueError("attachments must be a list")
+        raise InvalidInput("attachments must be a list")
     if len(raw) > MAX_ATTACHMENTS:
-        raise ValueError(f"too many attachments ({len(raw)}; limit {MAX_ATTACHMENTS})")
+        raise InvalidInput(
+            f"too many attachments ({len(raw)}; limit {MAX_ATTACHMENTS})"
+        )
     out: list[Attachment] = []
     for item in raw:
         try:
             out.append(attachment_from_wire(item))
-        except Exception as e:
-            raise ValueError(str(e)) from None
+        except ToolError as e:
+            raise InvalidInput(str(e)) from None
+        except Exception:
+            raise InvalidInput("Could not read this attachment.") from None
     if sum(decoded_payload_size(a.data) for a in out) > TOTAL_ATTACHMENT_MAX_BYTES:
-        raise ValueError("attachments exceed the total byte limit")
+        raise InvalidInput("attachments exceed the total byte limit")
     return out
 
 
@@ -77,3 +86,30 @@ def display_turns(turns: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 if item.get("kind") != "image":
                     item.pop("data", None)
     return result
+
+
+def user_row(
+    seq: int,
+    text: str,
+    attachments: list[Attachment],
+    background: bool,
+    *,
+    pending: bool,
+) -> dict[str, Any]:
+    items = (
+        attachment_payloads(attachments)
+        if pending
+        else [a.model_dump(exclude={"fallback_text"}) for a in attachments]
+    )
+    return {
+        "seq": seq,
+        "role": "user",
+        "frames": [
+            {
+                "type": "user",
+                "text": text,
+                "name": "monitor" if background else None,
+                "attachments": items,
+            }
+        ],
+    }

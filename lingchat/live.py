@@ -12,7 +12,7 @@ from uuid import uuid4
 from fastapi import WebSocket, WebSocketDisconnect
 from lingcore.background import BackgroundInbox, BackgroundInput
 
-from lingchat.mobile_stream import mobile_hello
+from lingchat.mobile_stream import mobile_frame
 from lingchat.steering import Instruction, Steering
 
 
@@ -124,12 +124,14 @@ class LiveChannel:
         ws = self.ws
         if ws is None:
             return
-        if "history" in wire and getattr(getattr(ws, "state", None), "mobile", False):
+        if getattr(getattr(ws, "state", None), "mobile", False):
             # Project before serializing, for both HTTPS and encrypted viewers.
             # Never replace the full snapshot needed by a later desktop viewer.
-            wire = dict(wire)
             session, cursor = ws.scope.get("lingchat.history", (None, None))
-            mobile_hello(wire, session, cursor if wire["type"] == "hello" else None)
+            projected = mobile_frame(wire, session, cursor)
+            if projected is None:
+                return
+            wire = projected
         try:
             # A viewer which stops reading must not stall the agent indefinitely.
             async with asyncio.timeout(5):

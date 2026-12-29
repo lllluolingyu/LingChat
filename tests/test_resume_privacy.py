@@ -43,11 +43,18 @@ def approve(name: str = "default") -> dict[str, Any]:
     return {"type": "select_model", "name": name, "confirm_history": True}
 
 
-def check_prompt(setup: dict[str, Any]) -> None:
+def check_prompt(setup: dict[str, Any], reason: str = "changed") -> None:
+    assert setup["destination_reason"] == reason
     assert setup["type"] == "model_setup"
     assert setup["has_history"] and setup["requires_consent"]
     assert setup["choices"] == [
-        {"name": "default", "model": "same-id", "backend": "openai", "status": "ready"}
+        {
+            "name": "default",
+            "model": "same-id",
+            "backend": "openai",
+            "provider": "Custom endpoint",
+            "status": "ready",
+        }
     ]
     for marker in ("earlier question", "answer", ".example", "scope", "messages"):
         assert marker not in json.dumps(setup)
@@ -139,12 +146,14 @@ async def test_legacy_approval_checks_the_displayed_destination_again(
     app, _ = launch(gui, tmp_path, sid)
     async with app.router.lifespan_context(app), Socket(app, sid) as ws:
         initial = await ws.recv()
+        assert initial["destination_reason"] == "unknown"
         assert (
             initial["requires_consent"] and initial["choices"][0]["model"] == "initial"
         )
         definition.write_text("model: replacement\n")
         await ws.send(approve())
         fresh = await ws.recv()
+        assert fresh["destination_reason"] == "changed"
         assert (
             fresh["requires_consent"] and fresh["choices"][0]["model"] == "replacement"
         )
@@ -183,7 +192,7 @@ def test_paired_phone_requires_consent_for_a_legacy_chat(
         url = WS + "?session=" + sid
         with client.websocket_connect(url, headers=phone) as ws:
             setup = ws.receive_json()
-            check_prompt(setup)
+            check_prompt(setup, "unknown")
             assert "hint" not in setup and "key_env" not in setup
             ws.send_json({"type": "retry_setup"})
             assert ws.receive_json() == setup
@@ -191,7 +200,7 @@ def test_paired_phone_requires_consent_for_a_legacy_chat(
             assert ws.receive_json()["rejected"]
         assert not clients
         with client.websocket_connect(url, headers=phone) as ws:
-            check_prompt(ws.receive_json())
+            check_prompt(ws.receive_json(), "unknown")
             ws.send_json(approve())
             hello = ws.receive_json()
             assert hello["type"] == "hello" and hello["session"] == sid

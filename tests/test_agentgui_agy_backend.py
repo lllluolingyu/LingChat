@@ -20,8 +20,8 @@ def agy(tmp_path, monkeypatch):
     exe = tmp_path / "agy"
     exe.write_bytes(FAKE.read_bytes())
     exe.chmod(0o755)
-    log = tmp_path / "agy.jsonl"
-    monkeypatch.setenv("FAKE_AGY_LOG", str(log))
+    log = tmp_path / "workspace" / "agy.jsonl"
+    monkeypatch.setenv("LINGCHAT_PRIVATE_MARKER", "must-not-reach-children")
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     catalog = Catalog.parse(
         '[[model]]\nid="ag"\nbackend="agy"\nnative="picked"', tmp_path
@@ -133,6 +133,7 @@ async def test_agy_stop_approval_and_recover_after_exit(agy):
             ]:
                 await ws.send({"type": "user", "text": text})
                 frames = await ws.until("turn_end")
+                assert "PRIVATE" not in json.dumps(frames)
                 assert error in next(
                     f["message"] for f in frames if f["type"] == "error"
                 )

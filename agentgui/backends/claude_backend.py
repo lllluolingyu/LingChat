@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import hashlib
 import json
+import logging
+import os
 import signal
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator
@@ -29,13 +32,19 @@ from claude_agent_sdk import (
     ToolUseBlock,
     UserMessage,
 )
-from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
+from claude_agent_sdk._internal.transport.subprocess_cli import (
+    MINIMUM_CLAUDE_CODE_VERSION,
+    SubprocessCLITransport,
+)
+from lingcore.cli_environment import cli_environment
+from lingcore.privacy import redact_tool_text
 
 from agentgui.protocol import ApprovalRequest, Frame, frame, tool_kind
 from agentgui.store import Autonomy, SessionRecord, Store
 from agentgui.usage import model_usage, usage_frame
 
-from ._procs import kill_group, resolve_executable
+from ._errors import cli_failure, public_error
+from ._procs import kill_group, probe, resolve_executable
 from .base import ApproveFn, BackendBase, Capabilities, UserTurn
 
 # ``default`` prompts through ``can_use_tool`` for every write and command, so
@@ -50,11 +59,40 @@ _PERMISSION_MODES: dict[Autonomy, Literal["default", "acceptEdits"]] = {
 class GroupTransport(SubprocessCLITransport):
     """SDK 0.2.159 transport with process-group ownership (covered by fake CLI)."""
 
+    async def _check_claude_version(self) -> None:
+        # The SDK's default version probe inherits the entire environment.
+        ok, version = await probe(
+            "claude",
+            ["-v"],
+            Path(self._cwd or "."),
+            executable=self._cli_path,
+            timeout=2,
+        )
+        if (
+            ok
+            and version[0].isdigit()
+            and tuple(map(int, version.split(".")))
+            < tuple(map(int, MINIMUM_CLAUDE_CODE_VERSION.split(".")))
+        ):
+            logging.getLogger(__name__).warning(
+                "Claude Code is below the minimum supported version."
+            )
+
     def _build_command(self) -> list[str]:
         command = super()._build_command()
         return [
             sys.executable,
+            "-I",
+            "-S",
             str(Path(__file__).with_name("_claude_launch.py")),
+            json.dumps(
+                [
+                    *cli_environment("claude"),
+                    "CLAUDE_CODE_ENTRYPOINT",
+                    "CLAUDE_AGENT_SDK_VERSION",
+                    "PWD",
+                ]
+            ),
             *command,
         ]
 
@@ -103,14 +141,22 @@ class ClaudeBackend(BackendBase):
         self.settled = asyncio.Event()
         self.settled.set()
         self.displayed_tools: dict[str, asyncio.Event] = {}
-        self.allowed: set[tuple[str, str]] = set()
-        self.notices: asyncio.Queue[str] = asyncio.Queue(maxsize=64)
+        self.grants: dict[bytes, None] = {}
+        self._human_response = False
+        self._foreground_tools: set[str] = set()
         self.stopping = False
 
     async def start(self, session: SessionRecord, approve: ApproveFn) -> None:
         await super().start(session, approve)
         exe = self.executable or resolve_executable("claude", session.workspace)
+        allowed = cli_environment("claude")
         options = ClaudeAgentOptions(
+            # Child wrapper sees blank values for unrelated parent settings.
+            env={
+                k: ""
+                for k in os.environ
+                if k not in allowed and k != "CLAUDE_CODE_ENTRYPOINT"
+            },
             cli_path=exe,
             cwd=session.workspace,
             model=session.native_model or None,
@@ -120,7 +166,7 @@ class ClaudeBackend(BackendBase):
             resume=session.native_id,
             fork_session=bool(session.options.get("_fork_pending")),
             setting_sources=["user", "project", "local"],
-            stderr=self.stderr,
+            stderr=lambda _: None,
             # Echoes identify injected monitor input separately from human input.
             extra_args={"replay-user-messages": None},
         )
@@ -141,11 +187,6 @@ class ClaudeBackend(BackendBase):
         self.client = ClaudeSDKClient(options=options, transport=transport)
         await self.client.connect()
         self.reader = asyncio.create_task(self._receive())
-
-    def stderr(self, text: str) -> None:
-        if self.notices.full():
-            self.notices.get_nowait()
-        self.notices.put_nowait(text[:8000])
 
     @property
     def busy(self) -> bool:
@@ -170,7 +211,12 @@ class ClaudeBackend(BackendBase):
         await self.outgoing.put(value)
 
     async def _begin_response(self, origin: dict[str, Any] | None = None) -> None:
+        if origin and origin.get("kind") != "human":
+            self._human_response = False
         if not self.responding:
+            self._human_response = self.pending and (
+                not origin or origin.get("kind") == "human"
+            )
             self.responding = True
             self.settled.clear()
             await self._emit(
@@ -202,15 +248,25 @@ class ClaudeBackend(BackendBase):
         # Both levels reach the approval path: under ``ask`` a write is something
         # the user may grant, not something refused on their behalf. Local reads
         # never arrive here, but WebFetch and WebSearch do under both modes.
-        # Exact command / path scope is conservative: compound commands never
-        # inherit authorization from a shared first word such as `python`.
+        # Reuse an approval only for identical inputs on this backend.
         scope = str(
             inputs.get(
                 "command", inputs.get("file_path", json.dumps(inputs, sort_keys=True))
             )
         )
-        rule = (name, scope)
-        if rule in self.allowed:
+        canonical = json.dumps(
+            [name, inputs], ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        rule = hashlib.sha256(canonical.encode()).digest()
+        repeatable = (
+            self.session.autonomy == "edit"
+            and self._human_response
+            and ident in self._foreground_tools
+            and name in {"Bash", "Edit", "Write", "MultiEdit"}
+            and len(canonical) <= 16384
+            and redact_tool_text(canonical) == canonical
+        )
+        if repeatable and rule in self.grants:
             return PermissionResultAllow(updated_input=inputs)
         answer = await self.approve(
             ApprovalRequest(
@@ -218,12 +274,21 @@ class ClaudeBackend(BackendBase):
                 context.title or f"Allow {name}?",
                 scope,
                 diff=edit_diff(name, inputs),
+                scope="exact_action" if repeatable else None,
+                options=["once", "session", "deny"] if repeatable else ["once", "deny"],
             )
         )
-        if answer == "deny":
+        if (
+            self.closed
+            or self.stopping
+            or self.failure
+            or answer not in ({"once", "session"} if repeatable else {"once"})
+        ):
             return PermissionResultDeny(message="Denied by user")
         if answer == "session":
-            self.allowed.add(rule)
+            if len(self.grants) >= 64:
+                self.grants.pop(next(iter(self.grants)))
+            self.grants[rule] = None
         return PermissionResultAllow(updated_input=inputs)
 
     def confirm_native(self, native_id: str) -> None:
@@ -288,10 +353,6 @@ class ClaudeBackend(BackendBase):
         streamed_thinking = False
         try:
             async for message in self.client.receive_messages():
-                while not self.notices.empty():
-                    await self._emit(
-                        frame("notice", level="info", text=self.notices.get_nowait())
-                    )
                 if isinstance(message, SystemMessage):
                     if message.subtype == "init":
                         ident = message.data.get("session_id")
@@ -385,6 +446,8 @@ class ClaudeBackend(BackendBase):
                         elif isinstance(block, ToolUseBlock):
                             if not nested:
                                 await self._begin_response()
+                            if not nested and self._human_response:
+                                self._foreground_tools.add(block.id)
                             self.displayed_tools.setdefault(block.id, asyncio.Event())
                             await self._emit(
                                 frame(
@@ -413,6 +476,7 @@ class ClaudeBackend(BackendBase):
                                 )
                             )
                             self.displayed_tools.pop(block.tool_use_id, None)
+                            self._foreground_tools.discard(block.tool_use_id)
                     if isinstance(message, AssistantMessage) and not nested:
                         streamed_text = streamed_thinking = False
                 elif isinstance(message, ResultMessage):
@@ -453,9 +517,9 @@ class ClaudeBackend(BackendBase):
                         await self._emit(
                             frame(
                                 "error",
-                                message=message.result
-                                or "; ".join(message.errors or [])
-                                or message.subtype,
+                                message=str(
+                                    cli_failure(message.result or message.subtype)
+                                ),
                             )
                         )
                     else:
@@ -464,6 +528,8 @@ class ClaudeBackend(BackendBase):
                         self.pending = False
                     await self._emit(frame("response_end", origin=result_origin))
                     self.responding = False
+                    self._human_response = False
+                    self._foreground_tools.clear()
                     streamed_text = streamed_thinking = False
                     self.settled.set()
             if not self.closed:
@@ -471,7 +537,7 @@ class ClaudeBackend(BackendBase):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            self.failure = str(exc)
+            self.failure = public_error(exc)
             await self._emit(frame("error", message=self.failure))
             if self.responding or self.pending:
                 await self._emit(frame("response_end"))

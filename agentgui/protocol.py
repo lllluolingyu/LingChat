@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import secrets
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
-from uuid import uuid4
 
 Decision = Literal["once", "session", "deny"]
 
@@ -41,8 +41,10 @@ class ApprovalRequest:
     title: str
     detail: str
     diff: str | None = None
-    options: list[str] = field(default_factory=lambda: ["once", "session", "deny"])
-    id: str = field(default_factory=lambda: uuid4().hex)
+    options: list[str] = field(default_factory=lambda: ["once", "deny"])
+    id: str = field(default_factory=lambda: secrets.token_urlsafe(32))
+    boundary: str | None = None
+    scope: Literal["exact_command", "exact_action", "native"] | None = None
 
     def to_wire(self) -> dict[str, Any]:
         return {"type": "approval", **asdict(self)}

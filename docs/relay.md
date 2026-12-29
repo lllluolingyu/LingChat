@@ -10,9 +10,10 @@ iPhone / Android ─── WSS ──► Nginx on VPS ◄── WSS ─── Li
                   ◄──── encrypted Noise session ────►
 ```
 
-The phone pins the computer's public key from the pairing QR code. Pairing
-secrets, device credentials, chat and tool approvals travel inside the
-[Noise IK](https://noiseprotocol.org/noise.html) session. The relay can see
+The phone pins the computer's X25519 key and ML-DSA-65 signing key
+fingerprint from the pairing QR code. Pairing secrets, device credentials,
+chat and tool approvals travel inside the [hybrid Noise channel](mobile-security.md).
+Update the computer before the phone. The relay needs no new key. The relay can see
 connection addresses, route identifiers, timing and sizes and can interrupt
 traffic. It keeps its routing table in memory. Only the computer runs
 LingCore and checks device access. The relay cannot serve requests when the

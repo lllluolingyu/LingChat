@@ -7,6 +7,7 @@
 // message, refreshing the composer when connectivity flips) are injected via
 // initConnection() so this module imports nothing that imports it back.
 
+import { browserAccess } from "/shared/browser-auth.js";
 import { abandonStreaming, hideTyping } from "./thread.js";
 
 const $ = (id) => document.getElementById(id);
@@ -23,35 +24,9 @@ const confirmAllow = $("confirm-allow");
 const confirmAllowSession = $("confirm-allow-session");
 const confirmDeny = $("confirm-deny");
 
-// Per-launch auth token: taken from the page URL (?token=...) the server
-// prints at startup, and sent on every WebSocket handshake and REST call.
-// Persisted to sessionStorage so this tab survives reloads after the token
-// is scrubbed from the URL. A managed login fragment is never a session id.
-const AUTH_TOKEN = (() => {
-  const managed = new URLSearchParams(location.hash.slice(1)).get("token");
-  const fromUrl = managed || new URLSearchParams(location.search).get("token") || "";
-  if (fromUrl) {
-    try {
-      sessionStorage.setItem("lingchat-token", fromUrl);
-    } catch {
-      /* With storage disabled, sign in again after a reload. */
-    }
-    history.replaceState(null, "", location.pathname + (managed ? "" : location.hash || ""));
-    return fromUrl;
-  }
-  try {
-    return sessionStorage.getItem("lingchat-token") || "";
-  } catch {
-    return "";
-  }
-})();
-
-// fetch() wrapper that attaches the auth token header to every API call.
-export function api(path, opts = {}) {
-  const headers = Object.assign({}, opts.headers || {});
-  if (AUTH_TOKEN) headers["X-LingChat-Token"] = AUTH_TOKEN;
-  return fetch(path, Object.assign({}, opts, { headers }));
-}
+const access = browserAccess("lingchat-token", "X-LingChat-Token");
+export const api = access.api;
+let opening = 0;
 
 let ws = null;
 let everConnected = false;
@@ -100,14 +75,23 @@ export function wsSend(obj) {
 
 // --- lifecycle ----------------------------------------------------------------
 
-export function connect() {
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  const params = new URLSearchParams();
+export async function connect() {
+  const attempt = ++opening;
+  reconnectTimer = null;
   const sessionId = hooks.getSession();
-  if (sessionId) params.set("session", sessionId);
-  if (AUTH_TOKEN) params.set("token", AUTH_TOKEN);
-  const query = params.toString() ? `?${params.toString()}` : "";
-  const sock = new WebSocket(`${proto}://${location.host}/ws${query}`);
+  const current = () => attempt === opening && !suppressReconnect && sessionId === hooks.getSession();
+  let sock;
+  try {
+    sock = await access.socket(sessionId, current);
+  } catch {
+    if (current()) {
+      setStatus(everConnected ? "reconnecting" : "connecting");
+      if (!reconnectTimer) reconnectTimer = setTimeout(connect, 1500);
+    }
+    return;
+  }
+  if (!sock) return;
+  if (!current()) { sock.close(); return; }
   ws = sock;
   // Handlers ignore stale sockets: an abandoned CONNECTING socket may close
   // long after a newer one took over, and must not trigger a reconnect.
@@ -181,6 +165,7 @@ export function reconnectNow() {
 // Stop auto-reconnecting (the session is open in another tab); the next
 // reconnectNow() — e.g. picking another session — lifts it.
 export function suspendReconnect() {
+  opening++;
   suppressReconnect = true;
   setStatus("offline");
 }
@@ -190,14 +175,22 @@ export function suspendReconnect() {
 // Confirmations are queued: parallel tool calls can request several at once,
 // each with its own id, and we resolve them one modal at a time by id so an
 // approval is never misrouted to the wrong command.
+const grantButton = $("clear-grants");
+export function showGrants(count = 0) {
+  grantButton.hidden = !count;
+  grantButton.textContent = "Clear command approvals (" + count + ")";
+}
+grantButton.addEventListener("click", () => wsSend({type:"clear_command_grants"}));
+
 let confirmQueue = []; // [{command, id, pattern, runner, kind}]
 
-export function showConfirm(command, id, pattern = null, runner = "", kind = "shell") {
-  confirmQueue.push({ command, id, pattern, runner, kind });
-  if (confirmQueue.length === 1) renderConfirm();
+export function showConfirm(command, id, pattern = null, runner = "", kind = "shell", network) {
+  if (!id || confirmQueue.some(item => item.id === id)) return;
+  confirmQueue.push({ command, id, pattern, runner, kind, network });
+  renderConfirm(confirmQueue.length === 1);
 }
 
-function renderConfirm() {
+function renderConfirm(resetFocus = true) {
   const item = confirmQueue[0];
   if (!item) {
     confirmEl.close();
@@ -210,6 +203,7 @@ function renderConfirm() {
     : shell
       ? "Run shell command?"
       : "Approve action?";
+  if (confirmQueue.length > 1) confirmTitle.textContent += " · " + confirmQueue.length + " pending";
   confirmSub.textContent = process
     ? "The agent wants to keep this running in the workspace until it is stopped."
     : shell
@@ -217,13 +211,12 @@ function renderConfirm() {
       : "The agent needs your approval to continue.";
   confirmCmd.textContent = item.command;
   confirmRunner.textContent = item.runner ? `Runner: ${item.runner}` : "";
+  if (typeof item.network === "boolean") confirmRunner.textContent += " · Network " + (item.network ? "on" : "off");
   confirmRunner.hidden = !item.runner;
   confirmAllowSession.hidden = !item.pattern;
-  confirmAllowSession.textContent = item.pattern
-    ? `Allow ${item.pattern} this session`
-    : "Allow always this session";
+  confirmAllowSession.textContent = "Allow this exact command this session";
   if (!confirmEl.open) confirmEl.showModal();
-  confirmDeny.focus(); // safe default for a stray Enter
+  if (resetFocus) confirmDeny.focus(); // safe default for a stray Enter
 }
 
 function answerConfirm(approved, scope = "once") {

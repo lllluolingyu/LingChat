@@ -2,19 +2,18 @@
 
 import asyncio
 import json
-import secrets
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from lingcore.errors import ConfigError
-from noise.connection import Keypair, NoiseConnection
 from websockets.exceptions import ConnectionClosedOK
 
 from lingchat.__main__ import main
 from lingchat.server import create_app
 from lingchat.wifi import Wifi
+from tests.hybrid_client import mobile_session
 from tests.test_auth import FakeLLM, _write_profile
 from tests.test_mobile import OWNER
 
@@ -77,7 +76,6 @@ class Phone:
         self.wifi = wifi
         self.up = asyncio.Queue()
         self.down = asyncio.Queue()
-        self.noise = NoiseConnection.from_name(b"Noise_IK_25519_ChaChaPoly_BLAKE2b")
 
     async def recv(self):
         message = await self.up.get()
@@ -110,20 +108,15 @@ class Phone:
             await self.up.put(self.noise.encrypt(last + data[start : start + 60000]))
 
     @asynccontextmanager
-    async def open(self, origin):
-        self.noise.set_as_initiator()
-        self.noise.set_keypair_from_private_bytes(
-            Keypair.STATIC, secrets.token_bytes(32)
-        )
-        self.noise.set_keypair_from_public_bytes(
-            Keypair.REMOTE_STATIC, bytes.fromhex(origin.split("/")[-1])
-        )
-        self.noise.start_handshake()
+    async def open(self, origin, legacy=False):
         task = asyncio.create_task(self.wifi._handle(self))
         try:
-            await self.up.put(bytes(self.noise.write_message()))
-            reply = await asyncio.wait_for(self.down.get(), 2)
-            assert self.noise.read_message(reply) == b""
+            self.noise = await asyncio.wait_for(
+                mobile_session(
+                    origin.split("/")[-1], self.up.put, self.down.get, legacy=legacy
+                ),
+                2,
+            )
             yield self
         finally:
             await self.up.put(None)
@@ -164,7 +157,7 @@ async def test_wifi_pair_chat_revoke_and_restart(monkeypatch, tmp_path):
         invitation = (await desk.post("/api/devices/invite")).json()
         payload = json.loads(invitation["payload"])
         origin = payload["origin"]
-        assert payload["type"] == "lingchat-pair-wifi-v1"
+        assert payload["type"] == "lingchat-pair-wifi-v2"
         assert origin.startswith("lingchat-wifi://" + ADDRESS + "/")
 
         async def call(token, path, method="GET", **data):
@@ -172,6 +165,14 @@ async def test_wifi_pair_chat_revoke_and_restart(monkeypatch, tmp_path):
                 await phone.write(method=method, path=path, token=token, **data)
                 return await phone.receive()
 
+        async with Phone(wifi).open(origin, legacy=True) as old:
+            await old.write(
+                method="POST",
+                path="/claim",
+                token=payload["ticket"],
+                body={"name": "old"},
+            )
+            assert await old.receive() == 1008
         assert await call(payload["ticket"], "/api/devices") == 1008
         result = await call(
             payload["ticket"], "/claim", "POST", body={"name": "iPhone"}
@@ -185,6 +186,9 @@ async def test_wifi_pair_chat_revoke_and_restart(monkeypatch, tmp_path):
         )
         assert decision.status_code == 200
         token = (await call(poll, "/exchange", "POST"))["data"]["token"]
+        async with Phone(wifi).open(origin, legacy=True) as old:
+            await old.write(method="GET", path="/me", token=token)
+            assert (await old.receive())["status"] == 401
         assert (await call(token, "/me"))["data"]["id"] == invitation["id"]
         # The encrypted channel forwards health to the authenticated app, even
         # when the host profile has no Home. Management stays off the wire.

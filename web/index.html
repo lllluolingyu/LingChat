@@ -47,10 +47,11 @@
       <footer><time></time><button type="button">Refresh</button></footer>
     </details>
 
+    <button type="button" id="clear-grants" class="btn" hidden></button>
     <div class="sidebar-foot">
       <button id="devices-open" class="theme-toggle" type="button" hidden>
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3.5" y="1" width="9" height="14" rx="2"/><path d="M6.5 12.5h3"/></svg>
-        Devices
+        <span>Devices<small id="device-summary" hidden></small></span>
       </button>
       <button id="theme-toggle" class="theme-toggle" title="Toggle theme">
         <svg class="theme-icon-dark" viewBox="0 0 16 16" aria-hidden="true">
@@ -145,7 +146,7 @@
       <code id="confirm-cmd"></code>
       <div class="modal-actions">
         <button type="button" id="confirm-deny" autofocus class="btn">Deny <span class="key-hint">Esc</span></button>
-        <button type="button" id="confirm-allow-session" class="btn btn-session" hidden>Allow always this session</button>
+        <button type="button" id="confirm-allow-session" class="btn btn-session" hidden>Allow this exact command this session</button>
         <button type="button" id="confirm-allow" class="btn btn-primary">Allow once</button>
       </div>
     </div>

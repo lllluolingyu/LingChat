@@ -116,6 +116,7 @@ def main() -> None:
                     pending.extend(urljoin(path, ref) for ref in refs)
                 assert {
                     "/shared/markdown.js",
+                    "/shared/browser-auth.js",
                     "/shared/model-picker.js",
                     "/shared/model-picker.css",
                     "/shared/steering.js",

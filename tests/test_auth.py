@@ -73,7 +73,7 @@ def test_websocket_rejects_foreign_origin(tmp_path):
     client = TestClient(app)
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect(
-            f"/ws?token={token}", headers={"origin": "http://evil.example"}
+            "/ws", headers={"x-lingchat-token": token, "origin": "http://evil.example"}
         ) as ws:
             ws.receive_json()
 
@@ -88,7 +88,7 @@ def test_websocket_rejects_cross_scheme_origin(tmp_path):
     client = TestClient(app)
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect(
-            f"/ws?token={token}", headers={"origin": "https://testserver"}
+            "/ws", headers={"x-lingchat-token": token, "origin": "https://testserver"}
         ) as ws:
             ws.receive_json()
 
@@ -99,7 +99,7 @@ def test_websocket_accepts_same_origin(tmp_path):
     token = app.state.auth_token
     client = TestClient(app)
     with client.websocket_connect(
-        f"/ws?token={token}", headers={"origin": "http://testserver"}
+        "/ws", headers={"x-lingchat-token": token, "origin": "http://testserver"}
     ) as ws:
         assert ws.receive_json()["type"] == "hello"
 
@@ -126,15 +126,10 @@ def test_main_reports_profile_errors_without_traceback(tmp_path, capsys):
     assert "Traceback" not in stderr
 
 
-def test_main_prints_bracketed_ipv6_url(monkeypatch, capsys):
-    from types import SimpleNamespace
-
+def test_main_prints_bracketed_ipv6_url(monkeypatch, capsys, tmp_path):
     from lingchat.__main__ import main
 
-    profile = SimpleNamespace(tools=[], tool_options={})
-    app = SimpleNamespace(
-        state=SimpleNamespace(auth_token="test-token", profile=profile)
-    )
+    app = create_app(_write_profile(tmp_path, tools=[]), auth_token="test-token")
     monkeypatch.setattr("lingchat.__main__.create_app", lambda *a, **k: app)
     monkeypatch.setattr("lingchat.__main__.uvicorn.run", lambda *a, **k: None)
 
@@ -142,7 +137,8 @@ def test_main_prints_bracketed_ipv6_url(monkeypatch, capsys):
 
     assert rc == 0
     output = capsys.readouterr().out
-    assert "http://[::1]:8000/?token=test-token" in output
+    assert "http://[::1]:8000/#entry=" in output
+    assert "test-token" not in output
     assert "disabled (run_shell is not enabled)" in output
 
 
@@ -160,7 +156,7 @@ def test_websocket_accepts_valid_token(tmp_path):
     app = create_app(profile, llm_factory=lambda: FakeLLM([{"text": "hi"}]))
     token = app.state.auth_token
     client = TestClient(app)
-    with client.websocket_connect(f"/ws?token={token}") as ws:
+    with client.websocket_connect("/ws", headers={"X-LingChat-Token": token}) as ws:
         assert ws.receive_json()["type"] == "hello"
 
 
@@ -172,8 +168,12 @@ def test_rest_requires_token(tmp_path):
     assert client.get("/api/sessions").status_code == 401
     ok = client.get("/api/sessions", headers={"X-LingChat-Token": token})
     assert ok.status_code == 200 and ok.json()["enabled"] is True
-    # Query-param form also works.
-    assert client.get(f"/api/sessions?token={token}").status_code == 200
+    assert client.get(f"/api/sessions?token={token}").status_code == 401
+    with (
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect(f"/ws?token={token}"),
+    ):
+        pytest.fail("query credentials must not work")
 
 
 # --- confirmation routing under parallel tool calls ------------------------

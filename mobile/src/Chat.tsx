@@ -241,7 +241,9 @@ function Conversation({
                   <Text selectable style={S.body}>
                     {a.command}
                   </Text>
-                  {a.runner && <Text style={S.muted}>Runner · {a.runner}</Text>}
+                  {a.runner && <Text style={S.muted}>Runner · {a.runner}
+                    {typeof a.network === 'boolean' ? ' · Network ' + (a.network ? 'on' : 'off') : ''}
+                  </Text>}
                   <Button label="Allow once" onPress={() => decide(a, true)} />
                   <Button label="Deny" subtle onPress={() => decide(a, false)} />
                 </View>

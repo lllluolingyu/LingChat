@@ -382,8 +382,8 @@ async def test_native_backend_survives_disconnect_and_receives_shutdown_interrup
     from agentgui.backends.codex_backend import CodexBackend
 
     fixtures = Path(__file__).parent / "agentgui_fakes"
-    log = tmp_path / "native.jsonl"
-    monkeypatch.setenv(f"FAKE_{kind.upper()}_LOG", str(log))
+    log = tmp_path / f"{kind}.jsonl"
+    monkeypatch.setenv("LINGCHAT_PRIVATE_MARKER", "must-not-reach-children")
     entry = ModelEntry(kind, kind.title(), kind)
 
     def backend_factory(rec, store, cache):
@@ -622,3 +622,74 @@ async def test_close_immediately_on_compact_receipt_and_reopen_during_work(
             hello = await ws.recv()
             assert not hello["running"] and "active_command" not in hello
             assert "/compact" not in str(hello["history"])
+
+
+async def test_exact_command_approval_reconnect_and_revoke(live_app):
+    def shell(i, command="echo ok"):
+        return {
+            "tool_calls": [
+                ToolCall(id=str(i), name="run_shell", arguments={"command": command})
+            ]
+        }
+
+    app, new_session, fake, gui = live_app(
+        [
+            shell(1),
+            shell(2),
+            shell(3, "echo ok changed"),
+            {"text": "done"},
+            shell(4),
+            {"text": "finished"},
+        ]
+    )
+    sid = new_session()
+    kind = "approval" if gui else "confirm"
+
+    def answer(cid, grant):
+        if gui:
+            return {
+                "type": "approval_response",
+                "id": cid,
+                "decision": "session" if grant else "deny",
+            }
+        return {
+            "type": "confirm_response",
+            "id": cid,
+            "approved": grant,
+            "scope": "session" if grant else "once",
+        }
+
+    async with app.router.lifespan_context(app):
+        async with Socket(app, sid) as ws:
+            assert not (await ws.recv())["command_grants"]
+            await ws.send({"type": "user", "text": "run"})
+            question = (await ws.until(kind))[-1]
+            assert len(question["id"]) == 43
+            if gui:
+                assert (
+                    question["scope"] == "exact_command"
+                    and "host" in question["boundary"]
+                )
+            else:
+                assert (
+                    question["allowlist_pattern"] == "echo ok" and question["network"]
+                )
+            await ws.send(answer("unrelated", False))
+            await ws.send(answer(question["id"], True))
+            again = await ws.until(kind)
+            assert sum(f["type"] == "tool_result" and f["ok"] for f in again) == 2
+            assert "echo ok changed" in str(again[-1])
+            await ws.send(answer(again[-1]["id"], False))
+            await ws.until("turn_end")
+        async with Socket(app, sid) as ws:
+            assert (await ws.recv())["command_grants"] == 1
+            await ws.send({"type": "clear_command_grants"})
+            assert (await ws.until("command_grants"))[-1]["count"] == 0
+            await ws.send({"type": "user", "text": "retry"})
+            pending = (await ws.until(kind))[-1]
+            await ws.send(answer(pending["id"], False))
+            assert any(
+                f["type"] == "tool_result" and not f["ok"]
+                for f in await ws.until("turn_end")
+            )
+            assert not fake.turns

@@ -53,6 +53,18 @@ class Fork(BaseModel):
     through_seq: StrictInt = Field(ge=0)
 
 
+def _session_card(row: dict[str, Any]) -> dict[str, Any]:
+    return {key: row[key] for key in ("id", "title", "message_count")}
+
+
+def local_owner(request: Request) -> bool:
+    return (
+        request.url.hostname in {"localhost", "127.0.0.1", "::1"}
+        and request.client is not None
+        and request.client.host in {"127.0.0.1", "::1"}
+    )
+
+
 def install_mobile(
     app: FastAPI,
     devices: Devices,
@@ -67,11 +79,8 @@ def install_mobile(
         # A separate loopback authority keeps the launch token and pairing
         # controls off the proxied mobile surface. Never accept query tokens.
         supplied = request.headers.get("x-lingchat-token", "")
-        if (
-            request.url.hostname not in {"localhost", "127.0.0.1", "::1"}
-            or not request.client
-            or request.client.host not in {"127.0.0.1", "::1"}
-            or not secrets.compare_digest(supplied.encode(), launch_token.encode())
+        if not local_owner(request) or not secrets.compare_digest(
+            supplied.encode(), launch_token.encode()
         ):
             raise HTTPException(403, "Open the local LingChat URL on the host")
 
@@ -138,7 +147,12 @@ def install_mobile(
 
     @mobile.get("/sessions", dependencies=[Depends(paired)])
     async def list_sessions() -> dict[str, Any]:
-        return {**await sessions(), "profile_id": devices.profile_id}
+        listing = await sessions()
+        return {
+            "profile_id": devices.profile_id,
+            "enabled": listing["enabled"],
+            "sessions": [_session_card(row) for row in listing["sessions"]],
+        }
 
     @mobile.get("/health", dependencies=[Depends(paired)])
     async def home_health(response: Response) -> dict[str, Any]:
@@ -149,7 +163,7 @@ def install_mobile(
 
     @mobile.post("/sessions/{sid}/fork", dependencies=[Depends(paired)])
     async def fork_session(sid: str, body: Fork | None = None) -> dict[str, Any]:
-        return await fork(sid, body.through_seq if body else None)
+        return _session_card(await fork(sid, body.through_seq if body else None))
 
     @mobile.get("/inbox", dependencies=[Depends(paired)])
     def notifications() -> dict[str, Any]:

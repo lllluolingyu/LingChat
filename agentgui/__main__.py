@@ -29,16 +29,32 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     app = create_app(config=args.config)
+    if app.state.store.temporary:
+        print(
+            "AgentGUI cannot open private storage. Display history will stay in memory.",
+            file=sys.stderr,
+        )
     host = (
         f"[{args.host}]"
         if ":" in args.host and not args.host.startswith("[")
         else args.host
     )
     print(
-        f"Agent-Chat-GUI: open http://{host}:{args.port}/?token={app.state.auth_token}"
+        f"Agent-Chat-GUI: open http://{host}:{args.port}/{app.state.browser_access.launch_fragment()}"
     )
-    print("Keep this URL private; the token grants access to local agents.")
-    uvicorn.run(app, host=args.host, port=args.port, ws_max_size=64 * 1024 * 1024)
+    print(
+        "Keep the launch link private."
+        if sys.stdout.isatty()
+        else "This private link works once within five minutes."
+    )
+    uvicorn.run(
+        app,
+        host=args.host,
+        port=args.port,
+        ws_max_size=64 * 1024 * 1024,
+        access_log=False,
+        log_level="warning",
+    )
     return 0
 
 

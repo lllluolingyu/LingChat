@@ -19,7 +19,6 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from lingcore.config import AgentProfile, LLMCfg
 from lingcore.errors import ConfigError
-from noise.connection import Keypair, NoiseConnection
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -35,6 +34,7 @@ from lingchat.relay import (
 )
 from lingchat.relay_client import RelayClient
 from lingchat.server import create_app
+from tests.hybrid_client import mobile_session
 from tests.test_auth import FakeLLM, _write_profile
 from tests.test_mobile import OWNER
 
@@ -302,19 +302,7 @@ async def test_wss_host_pairing_chat_and_revocation(tmp_path, monkeypatch):
         async def session(token, path, method="GET", **params):
             async with connect(endpoint + PATH, proxy=None, compression=None) as ws:
                 await ws.send("join " + route)
-                channel = NoiseConnection.from_name(
-                    b"Noise_IK_25519_ChaChaPoly_BLAKE2b"
-                )
-                channel.set_as_initiator()
-                channel.set_keypair_from_private_bytes(
-                    Keypair.STATIC, secrets.token_bytes(32)
-                )
-                channel.set_keypair_from_public_bytes(
-                    Keypair.REMOTE_STATIC, bytes.fromhex(pin)
-                )
-                channel.start_handshake()
-                await ws.send(bytes(channel.write_message()))
-                assert not channel.read_message(await ws.recv())
+                channel = await mobile_session(pin, ws.send, ws.recv)
 
                 async def send(**data):
                     await ws.send(channel.encrypt(b"\x01" + json.dumps(data).encode()))
@@ -334,7 +322,7 @@ async def test_wss_host_pairing_chat_and_revocation(tmp_path, monkeypatch):
         async with desktop() as admin:
             result = (await admin.post("/api/devices/invite")).json()
             payload = json.loads(result["payload"])
-            assert payload["type"] == "lingchat-pair-relay-v1"
+            assert payload["type"] == "lingchat-pair-relay-v2"
             assert read_key(key) not in result["payload"]
             assert "browser-only" not in result["payload"]
             _, route, pin = payload["origin"].rsplit("/", 2)

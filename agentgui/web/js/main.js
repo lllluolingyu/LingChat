@@ -28,6 +28,7 @@ import {
   refreshStatusLabel,
   resetConfirms,
   showConfirm,
+  showGrants,
   socketOpen,
   suspendReconnect,
   wsSend,
@@ -219,7 +220,12 @@ function handle(msg) {
       }
       updateSendState();
       break;
+    case "command_grants":
+      showGrants(msg.count);
+      break;
     case "hello": {
+      showGrants(msg.command_grants);
+      $("temporary-history").hidden = !msg.temporary;
       connected = true;
       modelPicker.update(msg.picker);
       commandNote = null;

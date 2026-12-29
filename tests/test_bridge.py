@@ -144,7 +144,7 @@ def test_shell_confirm_round_trip_approved(tmp_path):
                 break
         assert saw_tool_call
 
-        ws.send_json({"type": "confirm_response", "approved": True})
+        ws.send_json({"type": "confirm_response", "id": m["id"], "approved": True})
 
         msgs = _drain_until(ws, "turn_end")
         results = [m for m in msgs if m["type"] == "tool_result"]
@@ -198,9 +198,12 @@ def test_shell_confirm_round_trip_denied(tmp_path):
         assert ws.receive_json()["type"] == "hello"
         ws.send_json({"type": "user", "text": "danger"})
 
-        while ws.receive_json()["type"] != "confirm":
+        while (question := ws.receive_json())["type"] != "confirm":
             pass
-        ws.send_json({"type": "confirm_response", "approved": False})
+        ws.send_json({"type": "confirm_response", "approved": True})  # no id
+        ws.send_json(
+            {"type": "confirm_response", "id": question["id"], "approved": False}
+        )
 
         msgs = _drain_until(ws, "turn_end")
         results = [m for m in msgs if m["type"] == "tool_result"]
@@ -263,7 +266,10 @@ def test_incomplete_response_is_visible_live_and_after_reload(
         async def stream(self, messages, tools=None):
             yield LLMChunk(text_delta="SECRET")
             raise LLMStreamError(
-                "reduce the thinking budget", retryable=False, finish_reason="length"
+                "provider private detail",
+                retryable=False,
+                finish_reason="length",
+                limit_hint="thinking",
             )
 
     profile = _write_profile(tmp_path, tools=[])
@@ -277,6 +283,9 @@ def test_incomplete_response_is_visible_live_and_after_reload(
             assert error["finish_reason"] == "length"
             assert error["partial_content"] == guarded
             assert "reduce the thinking budget" in error["message"]
+            assert "SECRET" not in repr(
+                messages
+            ) and "provider private detail" not in repr(messages)
             assert not any(m["type"] == "final" for m in messages)
         saved = client.get(f"/api/sessions/{sid}").json()["messages"][-1]
         assert saved["text"] == guarded

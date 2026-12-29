@@ -179,7 +179,7 @@ uv sync
 uv run agentgui
 ```
 
-The command prints a tokenized loopback URL. The AgentGUI catalog is loaded from
+The command prints a private loopback link. The AgentGUI catalog is loaded from
 `~/.config/agentgui/models.toml` and creates a default catalog on first run.
 Codex uses its installed CLI login and LingCore entries use the profiles named
 in the catalog. Claude Code support is optional; install `lingchat[claude]` to
@@ -201,6 +201,30 @@ profile = "~/LingCore/profiles/teaching"
 label = "LingCore · Teaching"
 ```
 
+### History and permissions
+
+AgentGUI keeps a pending LingCore message in the live connection until
+LingCore accepts it. For new saved chats it derives the title from the
+accepted message and reads the transcript and attachments from the
+profile store. The GUI saves a reference, display metadata and turn
+status. Profiles with history disabled use memory for the GUI transcript
+and title. If the private GUI database cannot open, the GUI shows a
+temporary-history notice and uses bounded memory. Native backend history,
+workspace files and older GUI records have their own lifetimes.
+
+The delete dialog distinguishes a LingCore chat created here from a
+reference to another backend or an older chat. Removing a reference keeps
+the original. Deleting a verified GUI-owned LingCore chat also removes
+its native history and eligible managed uploads. Active leases prevent
+deletion. Neither action recalls data sent to a provider.
+
+**Ask** keeps the profile's initial tools and skill gates. In **Edit**, the
+dialog offers a session choice only for an eligible action. For LingCore,
+the choice covers one exact command in its displayed execution environment.
+Claude grants match the same tool and inputs. Codex controls the scope of
+its own session option. Child processes receive a limited environment
+with the selected CLI's supported login and platform settings.
+
 ### Switch models within a LingCore chat
 
 Both browser UIs and [LingChat Mobile](mobile/README.md#switch-models-and-reasoning-effort)
@@ -216,7 +240,9 @@ and the last effort used for each model. A separate chat starts with
 **If you see Confirm where to send this chat**, the previous model
 destination is unknown or has changed. This can happen the first time
 you reopen an older chat, even if the profile has only one model.
-Check the model and provider settings on your computer before approving.
+Review the model and provider shown in the prompt. A custom endpoint
+has a generic label to keep private URLs and account identifiers out of
+the dialog. Check its configuration on the computer before approving.
 The browser and paired phone wait for your decision. **Try again** checks
 the configuration without granting permission. Closing the chat leaves
 its saved history and selection unchanged.
@@ -343,16 +369,23 @@ UIs share the accounting and rendering (`lingchat/shared/usage.js`,
 
 ## Install and run
 
-LingChat 0.8.3 requires Python 3.11 or newer and `lingcore>=0.8.3,<0.9.0`
-for read-only health checks and graceful Home shutdown. A packaged installation
-resolves the compatible core automatically.
+LingChat 0.8.4 requires Python 3.11 or newer and `lingcore>=0.8.4,<0.9.0`.
+Install the two release wheels together in a Python virtual environment.
+The [LingCore release](https://github.com/lllluolingyu/LingCore/releases/tag/v0.8.4)
+and [LingChat release](https://github.com/lllluolingyu/LingChat/releases/tag/v0.8.4)
+each include a `SHA256SUMS` file for their downloads.
 
-Close all frontends before upgrading a shared profile. LingCore 0.8.3
-uses the same session schema as 0.8.0. Upgrading from 0.7.x migrates
-the database to schema v5, which older versions cannot open.
+Close all frontends, back up the profile and upgrade them together.
+LingCore 0.8.4 migrates the session database to schema v6 on open.
+Older versions cannot open it. For mobile, update the computer first.
+See [mobile security and upgrades](docs/mobile-security.md).
 
 ```bash
-pip install lingchat
+python -m pip install \
+  https://github.com/lllluolingyu/LingCore/releases/download/v0.8.4/lingcore-0.8.4-py3-none-any.whl \
+  https://github.com/lllluolingyu/LingChat/releases/download/v0.8.4/lingchat-0.8.4-py3-none-any.whl
+
+# For a new profile
 lingcore profile init daily --destination ./my-daily
 # Configure the selected model in my-daily/.env or the shell.
 lingcore doctor -p ./my-daily
@@ -370,7 +403,7 @@ uv sync
 # Configure Daily in ../profiles/daily/.env or the shell.
 uv run lingcore doctor -p ../profiles/daily
 uv run lingchat -p ../profiles/daily
-# then open the printed http://127.0.0.1:8000/?token=... URL
+# Open the private launch link printed by the server.
 ```
 
 `-p/--profile` is **required**: the profile decides what the served agent can
@@ -514,8 +547,10 @@ from the saved Claude session.
 On backend shutdown, all session runtimes receive cancellation/interrupt requests
 and are awaited before stores close. Their plugin resources and background
 process trees are closed and reaped, including processes from completed turns.
-An idle, detached session can be deleted, which also closes its runtime; a
-running session must be stopped before deletion. Editing a message still
+Deleting an idle, detached session closes its runtime. Stop a running
+session before deletion. LingCore cleans up its unchanged managed uploads
+when the last saved reference is gone, including forks. User files,
+modified uploads, older untracked copies, memories and backups stay. Editing a message still
 rebuilds its Agent and closes that Agent's background processes.
 
 Runtime ownership is in memory and lasts for this server process. Restarting the
@@ -556,23 +591,25 @@ and in the shell result header. A profile without a sandbox block uses the
 `host (unsandboxed)` runner. Sandboxing bounds an approved command's OS access;
 it is not a substitute for the network boundary or for user confirmation.
 
-An eligible simple shell command can be allowed for the rest of the current
-server session. These token-prefix allowlists survive reconnecting to that
-session, are never shared with another conversation, and are not persisted
-across backend restarts. Commands containing shell
-control syntax cannot be added to the allowlist.
+For an eligible foreground command, **Allow this exact command this
+session** remembers the command text, workspace, runner and network mode.
+Changing arguments requires a separate decision. A conversation retains
+up to 64 entries in memory across reconnects. **Clear command approvals**
+revokes them. They expire when the runtime closes. Mobile turns, background
+work, shell control syntax and commands with recognized credentials cannot
+use this option. A repeated command still sees current files and programs.
 
-The desktop browser authenticates protected API requests and WebSocket handshakes with
-the per-launch token printed at startup (`?token=...` on the initial URL and
-WebSocket, `X-LingChat-Token` on REST calls). The page stores the token in
-`sessionStorage` and immediately scrubs it from the address bar, so reloads keep
-working without the token lingering in history. WebSocket handshakes from a
-browser must also match the server's full origin (scheme and authority).
+Both desktop apps remove the private launch fragment from the address bar
+and use tab storage when available. An interactive terminal supplies a
+per-launch secret. Redirected output contains a single-use link valid for
+five minutes. Keep both private. HTTP requests use a header. Each browser
+WebSocket connection uses a fresh single-use ticket bound to the requested
+session and valid for 30 seconds. The server also checks the browser origin.
 
 When mobile access is enabled, device management requires the local
 browser's launch token in a header. The [mobile API](mobile/README.md)
-uses separate, revocable credentials inside a Noise channel or over HTTPS and WSS.
-In [relay mode](docs/relay.md), the phone pins the computer's public key
+uses separate, revocable credentials inside the [hybrid mobile channel](docs/mobile-security.md)
+or over HTTPS and WSS. In [relay mode](docs/relay.md), the phone pins the computer's keys
 and encrypts requests end to end. The relay handles routing and can see
 connection metadata. Pairing follows the computer and mobile address across
 profile switches. A paired phone can use the active profile's history and
@@ -581,12 +618,18 @@ profiles. Revoking a phone there applies across all profiles at that address.
 
 ## Protocol
 
-Connect with `ws://host/ws?token=<launch-token>&session=<id>` to resume a stored
-session (omit `session` for a fresh one; the `hello` reply carries the
-authoritative id, current `event_cursor`, and a `limits` object sourced from
-LingCore's attachment constants, with `max_attachments`, `image_max_bytes`,
-`file_max_bytes`, and `total_max_bytes` fields). REST calls send the same token
-in `X-LingChat-Token`.
+Non-browser clients send `X-LingChat-Token` (AgentGUI uses
+`X-AgentGUI-Token`) on HTTP requests and the WebSocket upgrade.
+Browser clients use that header on `POST /api/ws-ticket?session=<id>`,
+then connect to `/ws?session=<id>` with offered subprotocols
+`["lingchat.v2", "ticket." + ticket]`. The server selects `lingchat.v2`.
+Omit `session` on both requests for a fresh LingChat session. Reusable
+tokens in query parameters are rejected.
+
+LingChat's `hello` reply carries the authoritative id, current `event_cursor`
+and `limits` from LingCore with `max_attachments`, `image_max_bytes`,
+`file_max_bytes` and `total_max_bytes`.
+
 Client → server: `{type:"user", text, attachments?, client_id?}`, `{type:"stop"}`,
 `{type:"edit", seq, text}`, and
 `{type:"confirm_response", id, approved, scope?:"once"|"session"}`.
@@ -594,9 +637,11 @@ The edit `seq` is the stable sequence returned on each message by
 `GET /api/sessions/{id}`; the confirmation `id` echoes the corresponding server
 `confirm` message so parallel confirmations cannot be crossed. Only the literal
 JSON boolean `true` approves a confirmation; malformed or missing values deny.
-Confirm frames carry the shell `runner` and, only for an eligible in-flight
-`run_shell` call, an `allowlist_pattern`. The server recomputes that pattern
-from its stored command and ignores any client-supplied pattern.
+Command confirmations include `runner` and `network`. Only eligible
+`run_shell` confirmations include `allowlist_pattern`, now the exact
+command. The server validates the offered scope against the pending
+request. Send `{type:"clear_command_grants"}` to revoke remembered
+commands. The `command_grants` event reports the current count.
 
 If model setup blocks startup, the server sends `model_setup` before
 `hello` and keeps the socket open. The frame contains `session`, `choices`,
@@ -683,9 +728,11 @@ remain in each `web/js/` directory. AgentGUI injects its live `t()` function,
 while LingChat uses the shared modules' English defaults. The shared assets ship
 inside the `lingchat` package in both source and wheel installations.
 
-CI runs the Chromium checks for both UIs (real DOM/focus, replay, editing,
-attachment reads and the production CSP). To run the same pinned browser tooling
-locally:
+CI runs Chromium checks for both UIs covering focus, replay, editing,
+attachment reads and the production CSP. The sign-in and approval checks
+also start temporary loopback servers with an offline model. They exercise
+ticket exchange, exact-command reuse, reload and revocation. Run them locally
+with the pinned browser tooling.
 
 ```bash
 uv sync --group browser

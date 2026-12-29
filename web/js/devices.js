@@ -34,7 +34,20 @@ export function installDevices(api, root = document) {
     $("device-manual").open = false;
   }
 
+  function summary(count, expires) {
+    const badge = $("device-summary");
+    if (!Number.isSafeInteger(count) || count < 0) {
+      badge.hidden = true;
+      badge.textContent = "";
+      return;
+    }
+    const next = Number.isFinite(expires) && expires ? new Date(expires * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
+    badge.textContent = count + " active" + (count && next ? " · Next expiry " + next : "");
+    badge.hidden = false;
+  }
+
   function draw(data) {
+    summary(data.devices.length, data.devices.reduce((first, d) => Math.min(first, d.expires), Infinity));
     const relay = data.relay_status;
     const unavailable = relay && relay !== "online";
     $("device-profile").textContent = data.profile + " · " + data.origin + (relay === "online" ? " · Online" : "");
@@ -75,7 +88,7 @@ export function installDevices(api, root = document) {
       const row = root.createElement("div");
       const label = root.createElement("span");
       const created = new Date(device.created * 1000).toLocaleString();
-      label.textContent = device.name + " · " + device.id.slice(0, 6) + " · " + created;
+      label.textContent = device.name + " · " + device.id.slice(0, 6) + " · " + created + " · Expires " + new Date(device.expires * 1000).toLocaleString();
       const remove = root.createElement("button");
       remove.type = "button";
       remove.className = "btn";
@@ -150,6 +163,8 @@ export function installDevices(api, root = document) {
     // History can be off even when pairing is on. A missing session response
     // or an authentication error tells us nothing about the server settings.
     enabled = typeof sessions?.enabled === "boolean" ? sessions.devices_enabled === true : undefined;
+    const status = enabled && sessions?.device_summary;
+    summary(status?.count, status?.next_expiry);
     $("devices-open").hidden = false;
   };
 }

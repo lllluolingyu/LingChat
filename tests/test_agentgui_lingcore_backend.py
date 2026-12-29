@@ -176,7 +176,10 @@ async def test_incomplete_response_rebuild_preserves_one_error(tmp_path, guarded
         async def stream(self, messages, tools=None):
             yield LLMChunk(text_delta="SECRET")
             raise LLMStreamError(
-                "reduce the thinking budget", retryable=False, finish_reason="length"
+                "provider private detail",
+                retryable=False,
+                finish_reason="length",
+                limit_hint="thinking",
             )
 
     workspace = tmp_path / "workspace"

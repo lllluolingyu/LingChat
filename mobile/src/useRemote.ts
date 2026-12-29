@@ -105,7 +105,10 @@ export function useRemote(
     setSession(id);
     const saved = id ? drafts.current.get(id) : undefined;
     edit(saved?.text ?? '');
-    attachments.replace(saved?.files ?? []);
+    if (id) drafts.current.delete(id);
+    // Park the old selection with its session until it is restored or the
+    // paired view is closed. A chat switch is not a delivery receipt.
+    attachments.replace(saved?.files ?? [], !!session);
     setPage('chat');
   };
   const history = useChatHistory({

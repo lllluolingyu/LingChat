@@ -27,7 +27,7 @@ def _private(ip: str) -> bool:
 
 
 class Wifi(EncryptedMobile):
-    invite_type = "lingchat-pair-wifi-v1"
+    invite_type = "lingchat-pair-wifi-v2"
 
     def __init__(self, address: str):
         super().__init__()

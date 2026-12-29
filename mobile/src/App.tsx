@@ -11,6 +11,7 @@ import {
   Plus,
   Unplug,
 } from 'lucide-react-native';
+import { clearOldCopies } from './useAttachments';
 import { clearLink, loadLink } from './api';
 import { type Agenda, type Link, timeline, serverLabel, eventReminder } from './protocol';
 import { Button, S, Section, color } from './ui';
@@ -40,6 +41,7 @@ export default function App() {
       .then(setLink)
       .catch(() => setProblem(true));
   }, []);
+  useEffect(clearOldCopies, []);
   useEffect(read, [read]);
   const forget = useCallback(async () => {
     try {
